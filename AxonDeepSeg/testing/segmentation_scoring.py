@@ -8,7 +8,7 @@ import pandas as pd
 from skimage import measure
 from skimage.measure import regionprops
 from skimage.morphology import binary_erosion, disk, label
-from scipy.spatial.distance import directed_hausdorff
+from scipy.ndimage import distance_transform_edt
 
 # Graphs and plots imports
 from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
@@ -344,5 +344,14 @@ class Metrics_calculator:
         pred_contour = np.logical_and(pred_eroded == 0, self.prediction_mask == 1)
         gt_contour = np.logical_and(gt_eroded == 0, self.groundtruth_mask == 1)
 
-        # Compute global hausdorff distance metric
-        return directed_hausdorff(pred_contour, gt_contour)[0]
+        pred_has_contour = np.any(pred_contour)
+        gt_has_contour = np.any(gt_contour)
+        if not pred_has_contour and not gt_has_contour:
+            return 0.0
+        if not pred_has_contour or not gt_has_contour:
+            return np.inf
+
+        # Compute symmetric Euclidean Hausdorff distance between contour pixels
+        d_pred_to_gt = float(distance_transform_edt(~gt_contour)[pred_contour].max())
+        d_gt_to_pred = float(distance_transform_edt(~pred_contour)[gt_contour].max())
+        return max(d_pred_to_gt, d_gt_to_pred)

@@ -179,3 +179,33 @@ class TestCore(object):
                 assert ewDict[key] == 1.0
 
         assert axonMetrics.pw_hausdorff_distance() == 0.0
+
+    @pytest.mark.unit
+    def test_pw_hausdorff_distance_shifted_and_symmetric(self):
+        gt = np.zeros((100, 100), dtype=bool)
+        gt[10:20, 10:20] = True
+
+        # Vertical shift of 50 px: disjoint masks must report 50.0, not 0.0
+        pred_v = np.zeros((100, 100), dtype=bool)
+        pred_v[60:70, 10:20] = True
+        assert Metrics_calculator(pred_v, gt).pw_hausdorff_distance() == pytest.approx(50.0)
+
+        # Horizontal shift of 5 px: must report Euclidean distance 5.0
+        pred_h = np.zeros((100, 100), dtype=bool)
+        pred_h[10:20, 15:25] = True
+        assert Metrics_calculator(pred_h, gt).pw_hausdorff_distance() == pytest.approx(5.0)
+
+        # Symmetric Hausdorff distance: H(A, B) == H(B, A)
+        gt_extra = gt.copy()
+        gt_extra[50:60, 50:60] = True
+        d_ab = Metrics_calculator(gt, gt_extra).pw_hausdorff_distance()
+        d_ba = Metrics_calculator(gt_extra, gt).pw_hausdorff_distance()
+        expected = np.hypot(40.0, 40.0)
+        assert d_ab == pytest.approx(expected)
+        assert d_ba == pytest.approx(expected)
+
+        # Empty mask handling
+        empty = np.zeros((100, 100), dtype=bool)
+        assert Metrics_calculator(empty, empty).pw_hausdorff_distance() == 0.0
+        assert Metrics_calculator(empty, gt).pw_hausdorff_distance() == np.inf
+        assert Metrics_calculator(gt, empty).pw_hausdorff_distance() == np.inf
