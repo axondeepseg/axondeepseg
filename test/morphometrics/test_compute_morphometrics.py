@@ -234,7 +234,8 @@ class TestCore(object):
             self.pred_axon,
             str(self.test_folder_path),
             im_myelin=self.pred_myelin,
-            axon_shape=self.axon_shape
+            axon_shape=self.axon_shape,
+            myelin_split="watershed"
             )
         print("The values are ", stats_dataframe['gratio'][1], stats_dataframe['axon_diam'][1], stats_dataframe['myelin_thickness'][1])
 
@@ -246,9 +247,23 @@ class TestCore(object):
             self.bad_pred_axon,
             str(self.test_folder_path),
             im_myelin=self.bad_pred_myelin,
+            axon_shape=self.axon_shape,
+            myelin_split="watershed"
+            )
+        # legacy split: the centroid of this curved axon falls outside the mask, so no fiber is found -> NaN
+        assert np.isnan(stats_dataframe['gratio'][0])
+
+    @pytest.mark.unit
+    def test_get_axon_morphometrics_curved_axon_found_with_default_split(self):
+        # default split looks fibers up by label id, so the curved axon whose centroid is outside the mask is found
+        stats_dataframe = get_axon_morphometrics(
+            self.bad_pred_axon,
+            str(self.test_folder_path),
+            im_myelin=self.bad_pred_myelin,
             axon_shape=self.axon_shape
             )
-        assert np.isnan(stats_dataframe['gratio'][0])
+        assert np.isfinite(stats_dataframe['gratio'][0])
+        assert 0 < stats_dataframe['gratio'][0] < 1
 
     @pytest.mark.unit
     def test_get_axon_morphometrics_with_myelin_mask_simulated_axons(self):
@@ -763,7 +778,10 @@ class TestCore(object):
         )
 
         reference_stats_dataframe = load_axon_morphometrics(str(path_morphometrics_reference))
-        new_stats_dataframe = get_axon_morphometrics(self.pred_axon, str(self.test_folder_path), im_myelin=self.pred_myelin)
+        # reference_morphometrics.pkl was generated with the legacy watershed split
+        new_stats_dataframe = get_axon_morphometrics(
+            self.pred_axon, str(self.test_folder_path), im_myelin=self.pred_myelin, myelin_split="watershed"
+        )
 
         for column in reference_stats_dataframe:
             column_ref_vals = reference_stats_dataframe[column].to_numpy()

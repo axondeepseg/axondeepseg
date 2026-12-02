@@ -128,6 +128,7 @@ def segment_images(
         allow_large_images: bool=False,
         backend: str='auto',
         tile_step_size: float=0.5,
+        split_myelin: bool=True,
     ) -> NoReturn:
     '''
     Segment the image(s) in path_images.
@@ -142,6 +143,8 @@ def segment_images(
         Number representing the GPU ID. Defaults to -1 for cpu.
     verbosity_level : int
         The higher, the more information is given about the segmentation process.
+    split_myelin : bool
+        Move myelin no fiber can own to '_seg-myelin-unassigned.png'. Defaults to True.
     '''
 
     path_images = [convert_path(p) for p in path_images]
@@ -180,6 +183,7 @@ def segment_images(
         allow_large_images=allow_large_images,
         backend=backend,
         tile_step_size=tile_step_size,
+        split_myelin=split_myelin,
     )
 
 def list_images_in_folder(path_folder: Path) -> List[Path]:
@@ -213,6 +217,7 @@ def segment_folder(
         allow_large_images: bool=False,
         backend: str='auto',
         tile_step_size: float=0.5,
+        split_myelin: bool=True,
     ) -> NoReturn:
     '''
     Segments all images in the path_folder directory.
@@ -227,6 +232,8 @@ def segment_folder(
         Number representing the GPU ID. Defaults to -1 for cpu.
     verbosity_level : int
         The higher, the more information is given about the segmentation process.
+    split_myelin : bool
+        Move myelin no fiber can own to '_seg-myelin-unassigned.png'. Defaults to True.
     '''
     logger.info(f'Starting segmentation of multiple images in "{str(path_folder)}".')
 
@@ -236,7 +243,7 @@ def segment_folder(
 
     segment_images(list_images_in_folder(path_folder), path_model, gpu_id, verbosity_level,
                    allow_large_images=allow_large_images, backend=backend,
-                   tile_step_size=tile_step_size)
+                   tile_step_size=tile_step_size, split_myelin=split_myelin)
     logger.info("Folder segmentation done.")
 
 # Main loop
@@ -317,6 +324,16 @@ def main(argv=None):
         help='Sliding-window overlap between 0 and 1. Default 0.5 (each pixel covered \n'
              '~4x). 1.0 means no overlap: faster, slightly coarser.',
     )
+    ap.add_argument(
+        "--no-myelin-split",
+        dest="split_myelin",
+        required=False,
+        action='store_false',
+        default=True,
+        help='Keep the myelin mask exactly as predicted. By default, myelin is split between \n'
+             'touching fibers and myelin no fiber can own (mostly filler at multi-fiber \n'
+             'junctions) is moved from _seg-myelin.png to _seg-myelin-unassigned.png.',
+    )
     ap._action_groups.reverse()
 
     # Processing the arguments
@@ -366,7 +383,7 @@ def main(argv=None):
     if input_img_list:
         segment_images(input_img_list, path_model, gpu_id, verbosity_level,
                        allow_large_images=allow_large_images, backend=backend,
-                       tile_step_size=tile_step_size)
+                       tile_step_size=tile_step_size, split_myelin=args["split_myelin"])
     else:
         logger.warning('No images to segment.')
 

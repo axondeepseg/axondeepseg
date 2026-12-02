@@ -7,7 +7,8 @@ from AxonDeepSeg.apply_model import (
     axon_segmentation,
     get_checkpoint_name, 
     extract_from_nnunet_prediction,
-    find_folds
+    find_folds,
+    remove_unassigned_myelin,
 )
 
 from AxonDeepSeg import ads_utils
@@ -157,8 +158,9 @@ class TestCore(object):
         assert folds_avail == expected_folds_avail
 
     @pytest.mark.unit
+    @pytest.mark.parametrize('split_myelin', [True, False])
     def test_axon_segmentation_creates_axonmyelin_for_three_classes(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, split_myelin
     ):
         input_path = tmp_path / 'image.png'
         input_path.touch()
@@ -209,6 +211,60 @@ class TestCore(object):
             tmp_path,
             model_type='light',
             backend='torch',
+            split_myelin=split_myelin,
         )
 
         assert (tmp_path / 'image_seg-axonmyelin.png').is_file()
+        assert (tmp_path / 'image_seg-myelin-unassigned.png').is_file() == split_myelin
+
+    @staticmethod
+    def _write_three_fibers_with_junction(folder, with_axons=True):
+        from skimage.draw import polygon
+        shape = (220, 220)
+        centers, r_axon, t_myelin = [(70, 70), (70, 150), (139, 110)], 24, 9
+        yy, xx = np.ogrid[:shape[0], :shape[1]]
+        disk = lambda c, r: (yy - c[0]) ** 2 + (xx - c[1]) ** 2 <= r ** 2
+        axon = np.zeros(shape, bool)
+        fiber = np.zeros(shape, bool)
+        for c in centers:
+            axon |= disk(c, r_axon)
+            fiber |= disk(c, r_axon + t_myelin)
+        rr, cc = polygon([c[0] for c in centers], [c[1] for c in centers], shape)
+        fiber[rr, cc] = True  # myelin filling the gap between the three fibers
+        orphan = disk((200, 25), 8)  # myelin blob with no axon
+        fiber |= orphan
+        myelin = fiber & ~axon
+        if not with_axons:
+            axon[:] = False
+        path_axon, path_myelin = folder / 'img_seg-axon.png', folder / 'img_seg-myelin.png'
+        ads_utils.imwrite(path_axon, axon.astype(np.uint8) * 255)
+        ads_utils.imwrite(path_myelin, myelin.astype(np.uint8) * 255)
+        junction = (int(np.mean([c[0] for c in centers])), int(np.mean([c[1] for c in centers])))
+        return path_axon, path_myelin, myelin, orphan, junction
+
+    @pytest.mark.unit
+    def test_remove_unassigned_myelin_moves_junction_filler(self, tmp_path):
+        path_axon, path_myelin, myelin, orphan, junction = self._write_three_fibers_with_junction(tmp_path)
+        n = remove_unassigned_myelin(path_axon, path_myelin)
+
+        cleaned = ads_utils.imread(path_myelin) > 0
+        unassigned = ads_utils.imread(tmp_path / 'img_seg-myelin-unassigned.png') > 0
+        assert n == unassigned.sum() > 0
+        # the two masks partition the original myelin
+        assert np.array_equal(cleaned | unassigned, myelin)
+        assert not (cleaned & unassigned).any()
+        assert unassigned[junction]
+        # myelin with no axon in its component is left alone
+        assert cleaned[orphan].all()
+
+    @pytest.mark.unit
+    def test_remove_unassigned_myelin_without_axons_keeps_myelin(self, tmp_path):
+        path_axon, path_myelin, myelin, _, _ = self._write_three_fibers_with_junction(tmp_path, with_axons=False)
+        assert remove_unassigned_myelin(path_axon, path_myelin) == 0
+        assert np.array_equal(ads_utils.imread(path_myelin) > 0, myelin)
+        assert not (ads_utils.imread(tmp_path / 'img_seg-myelin-unassigned.png') > 0).any()
+
+    @pytest.mark.unit
+    def test_remove_unassigned_myelin_rejects_wrong_filename(self, tmp_path):
+        with pytest.raises(NameError):
+            remove_unassigned_myelin(tmp_path / 'a_seg-axon.png', tmp_path / 'a_mask.png')

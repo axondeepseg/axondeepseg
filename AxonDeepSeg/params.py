@@ -5,6 +5,7 @@ from pathlib import Path
 axonmyelin_suffix = Path('_seg-axonmyelin.png')         # axon + myelin segmentation suffix file name
 axon_suffix = Path('_seg-axon.png')                     # axon segmentation suffix file name
 myelin_suffix = Path('_seg-myelin.png')                 # myelin segmentation suffix file name
+unassigned_myelin_suffix = Path('_seg-myelin-unassigned.png')  # myelin no fiber can own (multi-fiber junctions, flaps)
 index_suffix = Path('_index.png')                       # image with the index of the axons
 axonmyelin_index_suffix = Path('_axonmyelin_index.png') # Colored axonmyelin segmentation + the index image
 unmyelinated_suffix = Path('_seg-uaxon.png')            # unmyelinated axon segmentation suffix file name

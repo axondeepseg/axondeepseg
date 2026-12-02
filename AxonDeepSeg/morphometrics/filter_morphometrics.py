@@ -15,7 +15,7 @@ import numpy as np
 from skimage import measure
 
 from AxonDeepSeg.ads_utils import imread, imwrite
-from AxonDeepSeg.morphometrics.compute_morphometrics import get_watershed_segmentation
+from AxonDeepSeg.morphometrics.fiber_split import get_thickness_curvature_segmentation
 from AxonDeepSeg.visualization.merge_masks import merge_masks
 
 
@@ -118,14 +118,9 @@ def mask_updater(morpho_file, axon_type, filtered_df, overwrite, allow_large_ima
         else:
             logger.warning(f'Myelinated axon instance map {target_instance_map} was not found. Computing instance map from original segmentation masks instead.')
 
-            # duplication of the code in compute_morphometrics.py to get the instance map from the axon and myelin masks
-            im_axon_label = measure.label(im_axon, connectivity=2)
-            axon_objects = measure.regionprops(im_axon_label)
-            index_centroids = (
-                [int(props.centroid[0]) for props in axon_objects],
-                [int(props.centroid[1]) for props in axon_objects],
-            )
-            instance_map = get_watershed_segmentation(im_axon, im_myelin, index_centroids)
+            # same instance segmentation as the default in compute_morphometrics.get_axon_morphometrics
+            # (myelin_split="thickness_curvature"); label k+1 <-> k-th object of measure.label(im_axon, connectivity=2)
+            instance_map = get_thickness_curvature_segmentation(im_axon, im_myelin)
 
     valid_ids = filtered_df.iloc[:, 0].astype(int).values
     valid_ids = [i + 1 for i in valid_ids]
