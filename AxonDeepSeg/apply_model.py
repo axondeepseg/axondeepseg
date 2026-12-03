@@ -1,7 +1,6 @@
 from pathlib import Path
 import os
 import numpy as np
-from skimage import measure
 import torch
 from PIL import Image
 from loguru import logger
@@ -11,8 +10,7 @@ from typing import List, Literal, NoReturn
 from AxonDeepSeg.visualization.merge_masks import merge_masks
 from AxonDeepSeg import ads_utils
 from AxonDeepSeg.ads_utils import _LARGE_IMAGE_PIXEL_LIMIT
-from AxonDeepSeg.params import nnunet_suffix, intensity, myelin_suffix, unassigned_myelin_suffix
-from AxonDeepSeg.morphometrics.fiber_split import get_thickness_curvature_segmentation, fiber_boundaries
+from AxonDeepSeg.params import nnunet_suffix, intensity
 
 os.environ['nnUNet_raw'] = 'UNDEFINED'
 os.environ['nnUNet_results'] = 'UNDEFINED'
@@ -89,91 +87,6 @@ def extract_from_nnunet_prediction(pred, pred_path, class_name, class_value) -> 
 
     return new_fname
 
-def remove_unassigned_myelin(path_axon, path_myelin, allow_large_images: bool=False, return_labels: bool=False):
-    '''
-    Split the myelin between fibers (thickness-aware, curvature-regularized; see
-    morphometrics/fiber_split.py) and move the myelin that no fiber can plausibly own
-    (mostly filler at multi-fiber junctions, and thin flaps) out of the myelin mask and
-    into a separate '_seg-myelin-unassigned.png' mask next to it. The myelin mask is
-    overwritten. Myelin in components that contain no axon is left untouched.
-
-    Parameters
-    ----------
-    path_axon : str or pathlib.Path
-        Path to the axon mask.
-    path_myelin : str or pathlib.Path
-        Path to the myelin mask; must end with '_seg-myelin.png'. Overwritten.
-    allow_large_images : bool, optional
-        Allow reading masks exceeding PIL's default decompression bomb limit.
-    return_labels : bool, optional
-        Also return the fiber label map of the split (label k+1 = k-th object of
-        measure.label(axon, connectivity=2)).
-
-    Returns
-    -------
-    n_unassigned : int
-        Number of myelin pixels moved to the unassigned mask.
-    labels : ndarray, only if return_labels
-        Fiber label map of the split.
-    '''
-    path_axon = ads_utils.convert_path(path_axon)
-    path_myelin = ads_utils.convert_path(path_myelin)
-    if not path_myelin.name.endswith(str(myelin_suffix)):
-        raise NameError(f'Myelin mask file does not end with "{myelin_suffix}".')
-    path_unassigned = path_myelin.with_name(
-        path_myelin.name.replace(str(myelin_suffix), str(unassigned_myelin_suffix))
-    )
-
-    axon = ads_utils.imread(path_axon, allow_large_images=allow_large_images) > 0
-    myelin = ads_utils.imread(path_myelin, allow_large_images=allow_large_images) > 0
-    myelin &= ~axon
-
-    labels = get_thickness_curvature_segmentation(axon, myelin)
-    # only myelin the split actually set aside: components holding at least one axon
-    components = measure.label(axon | myelin, connectivity=1)
-    with_axon = np.zeros(components.max() + 1, bool)
-    with_axon[np.unique(components[axon])] = True
-    with_axon[0] = False
-    unassigned = myelin & (labels == 0) & with_axon[components]
-
-    ads_utils.imwrite(path_myelin, (myelin & ~unassigned).astype(np.uint8) * intensity['binary'])
-    ads_utils.imwrite(path_unassigned, unassigned.astype(np.uint8) * intensity['binary'])
-    n_unassigned = int(unassigned.sum())
-    logger.info(f'Moved {n_unassigned} unassigned myelin pixels '
-                f'({100 * n_unassigned / max(int(myelin.sum()), 1):.2f}% of myelin) to {path_unassigned.name}.')
-    return (n_unassigned, labels) if return_labels else n_unassigned
-
-
-def cut_fiber_boundaries(path_axonmyelin, labels, allow_large_images: bool=False) -> int:
-    '''
-    Set the boundaries between touching fibers to background in the axonmyelin mask, so that
-    no two fibers touch in it. Only '_seg-axonmyelin.png' is changed: '_seg-axon.png' and
-    '_seg-myelin.png' (used by morphometrics) are left as they are. Axon pixels are never cut.
-
-    Parameters
-    ----------
-    path_axonmyelin : str or pathlib.Path
-        Path to the axonmyelin mask. Overwritten.
-    labels : ndarray
-        Fiber label map, e.g. from remove_unassigned_myelin(..., return_labels=True).
-    allow_large_images : bool, optional
-        Allow reading masks exceeding PIL's default decompression bomb limit.
-
-    Returns
-    -------
-    n_cut : int
-        Number of myelin pixels set to background.
-    '''
-    path_axonmyelin = ads_utils.convert_path(path_axonmyelin)
-    axonmyelin = ads_utils.imread(path_axonmyelin, allow_large_images=allow_large_images)
-    cut = fiber_boundaries(labels) & (axonmyelin != intensity['axon']) & (axonmyelin != intensity['background'])
-    axonmyelin[cut] = intensity['background']
-    ads_utils.imwrite(path_axonmyelin, axonmyelin)
-    n_cut = int(cut.sum())
-    logger.info(f'Cut {n_cut} boundary pixels between touching fibers in {path_axonmyelin.name}.')
-    return n_cut
-
-
 def find_folds(
             path_model: Path,
             model_type: Literal['light', 'ensemble']='light',
@@ -210,8 +123,6 @@ def axon_segmentation(
                     allow_large_images: bool=False,
                     backend: str='auto',
                     tile_step_size: float=0.5,
-                    split_myelin: bool=True,
-                    separate_fibers: bool=False,
                     ) -> NoReturn:
     '''
     Segment images by applying a nnU-Net pretrained model.
@@ -235,14 +146,6 @@ def axon_segmentation(
     tile_step_size : float, optional
         Sliding-window overlap, by default 0.5. Larger means fewer, less
         overlapping tiles: faster and slightly less accurate.
-    split_myelin : bool, optional
-        For axon+myelin models, split the myelin between touching fibers and move myelin
-        no fiber can own from '_seg-myelin.png' to '_seg-myelin-unassigned.png' before
-        building '_seg-axonmyelin.png'. By default True.
-    separate_fibers : bool, optional
-        Also cut the boundaries between touching fibers (from the myelin split) into
-        '_seg-axonmyelin.png' so that no two fibers touch in it. '_seg-myelin.png' is not
-        changed. Requires split_myelin. By default False.
     '''
     # Raise PIL's pixel limit before nnUNet spawns its workers so that large images
     # can be read during preprocessing. On Linux (fork), workers inherit the parent's
@@ -312,25 +215,15 @@ def axon_segmentation(
     for pred_path in output_list:
         fname = pred_path + data_format
         raw_pred = ads_utils.imread(fname)
-        new_masks = {}
+        new_masks = []
 
         for c in output_classes:
             class_value = output_structure[c]
-            new_masks[c] = extract_from_nnunet_prediction(raw_pred, fname, c, class_value)
+            new_fname = extract_from_nnunet_prediction(raw_pred, fname, c, class_value)
+            new_masks.append(new_fname)
         logger.info(f'Successfully saved masks for classes: {output_classes}.')
 
         if has_axonmyelin_seg:
-            labels = None
-            if split_myelin:
-                _, labels = remove_unassigned_myelin(new_masks['axon'], new_masks['myelin'],
-                                                     allow_large_images=allow_large_images, return_labels=True)
-            merge_masks(new_masks['axon'], new_masks['myelin'])
-            if separate_fibers:
-                if labels is None:
-                    logger.warning('separate_fibers requires split_myelin: fiber boundaries were not cut.')
-                else:
-                    path_axon = Path(new_masks['axon'])
-                    cut_fiber_boundaries(path_axon.parent / path_axon.name.replace('axon', 'axonmyelin'),
-                                         labels, allow_large_images=allow_large_images)
+            merge_masks(new_masks[0], new_masks[1])
 
         Path(fname).unlink()

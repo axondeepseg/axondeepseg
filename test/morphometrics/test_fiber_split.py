@@ -4,7 +4,9 @@ import numpy as np
 import pytest
 from skimage import measure
 
-from AxonDeepSeg.morphometrics.fiber_split import get_thickness_curvature_segmentation, fiber_boundaries
+from AxonDeepSeg.morphometrics.fiber_split import (
+    get_thickness_curvature_segmentation, fiber_boundaries, myelin_split_masks,
+)
 from AxonDeepSeg.morphometrics.compute_morphometrics import get_watershed_segmentation
 
 
@@ -105,6 +107,18 @@ class TestFiberSplit:
         assert measure.label(fiber & ~cut, connectivity=2).max() == 2
         # only pixels on the interface are cut: a thin line, not whole regions
         assert cut.sum() < 0.05 * myelin.sum()
+
+    @pytest.mark.unit
+    def test_myelin_split_masks_add_up_and_separate_fibers(self, touching_thick_thin):
+        axon, myelin = touching_thick_thin['axon'] > 0, touching_thick_thin['myelin'] > 0
+        labels = get_thickness_curvature_segmentation(axon, myelin)
+        m = myelin_split_masks(axon, myelin, labels)
+        assert np.array_equal(m['myelin'] | m['unassigned'], myelin)
+        assert not (m['myelin'] & m['unassigned']).any()
+        assert np.array_equal(m['unassigned'], m['boundary'] | m['nonboundary'])
+        assert not (m['boundary'] & m['nonboundary']).any()
+        assert m['boundary'].any()
+        assert measure.label(axon | m['myelin'], connectivity=2).max() == 2  # the two fibers no longer touch
 
     @pytest.mark.unit
     def test_empty_axon_mask(self):

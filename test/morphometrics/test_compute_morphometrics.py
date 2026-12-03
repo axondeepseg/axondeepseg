@@ -290,24 +290,14 @@ class TestCore(object):
         assert df_ws['unassigned_myelin_area'].sum() == 0
 
     @pytest.mark.unit
-    def test_get_axon_morphometrics_attributes_unassigned_myelin_mask_to_adjacent_fiber(self):
-        # two separate fibers; part of fiber A's sheath was set aside at segmentation (_seg-myelin-unassigned.png)
-        shape = (120, 200)
-        yy, xx = np.ogrid[:shape[0], :shape[1]]
-        disk = lambda c, r: (yy - c[0]) ** 2 + (xx - c[1]) ** 2 <= r ** 2
-        axon = disk((60, 50), 20) | disk((60, 150), 20)
-        myelin = (disk((60, 50), 30) | disk((60, 150), 30)) & ~axon
-        set_aside = myelin & (yy < 40) & (xx < 100)  # top of fiber A's sheath
-        myelin_kept = myelin & ~set_aside
-
-        df = get_axon_morphometrics(axon, im_myelin=myelin_kept, pixel_size=0.5, im_unassigned_myelin=set_aside)
-
-        a, b = df.sort_values('x0').index
-        assert df.loc[a, 'unassigned_myelin_area'] == pytest.approx(set_aside.sum() * 0.25)
-        assert df.loc[b, 'unassigned_myelin_area'] == 0
-        assert df.loc[a, 'unassigned_myelin_fraction'] == pytest.approx(
-            set_aside.sum() / (set_aside.sum() + df.loc[a, 'myelin_area'] / 0.25), rel=1e-6)
-        assert df.loc[a, 'unassigned_myelin_flag'] and not df.loc[b, 'unassigned_myelin_flag']
+    def test_get_axon_morphometrics_unassigned_columns_match_split_masks(self):
+        from AxonDeepSeg.morphometrics.fiber_split import get_thickness_curvature_segmentation, myelin_split_masks
+        df = get_axon_morphometrics(self.pred_axon, im_myelin=self.pred_myelin, pixel_size=self.pixelsizeValue)
+        labels = get_thickness_curvature_segmentation(self.pred_axon, self.pred_myelin)
+        masks = myelin_split_masks(self.pred_axon, self.pred_myelin, labels)
+        # every unassigned (non-boundary) pixel is attributed to exactly one fiber
+        assert df['unassigned_myelin_area'].sum() == pytest.approx(
+            masks['nonboundary'].sum() * self.pixelsizeValue ** 2, rel=1e-9)
 
     @pytest.mark.unit
     def test_get_axon_morphometrics_with_myelin_mask_simulated_axons(self):

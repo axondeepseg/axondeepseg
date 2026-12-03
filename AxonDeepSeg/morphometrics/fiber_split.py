@@ -207,6 +207,32 @@ def fiber_boundaries(labels):
     return out
 
 
+def myelin_split_masks(im_axon, im_myelin, labels):
+    """
+    Masks of the myelin a split removes, for saving next to the inference masks.
+    :param im_axon: Array: axon binary mask
+    :param im_myelin: Array: myelin binary mask (as predicted)
+    :param labels: fiber label map of im_axon/im_myelin from get_thickness_curvature_segmentation
+    :return: dict of bool masks:
+             'nonboundary': myelin no fiber can own (label 0), in components that contain an axon
+             'boundary': myelin on the boundaries between touching fibers (see fiber_boundaries)
+             'unassigned': nonboundary | boundary (all removed myelin)
+             'myelin': the myelin that is kept; myelin | unassigned is the input myelin, and no two
+                       fibers touch in axon | myelin
+    """
+    axon = np.asarray(im_axon) > 0
+    myelin = (np.asarray(im_myelin) > 0) & ~axon
+    components = measure.label(axon | myelin, connectivity=1)
+    with_axon = np.zeros(components.max() + 1, bool)
+    with_axon[np.unique(components[axon])] = True
+    with_axon[0] = False
+    nonboundary = myelin & (labels == 0) & with_axon[components]
+    boundary = myelin & fiber_boundaries(labels) & ~nonboundary
+    unassigned = nonboundary | boundary
+    return {"myelin": myelin & ~unassigned, "unassigned": unassigned,
+            "boundary": boundary, "nonboundary": nonboundary}
+
+
 def get_thickness_curvature_segmentation(im_axon, im_myelin, kappa=0.8, cap=2.0, iters=4,
                                          fill_unassigned=False, return_info=False):
     """

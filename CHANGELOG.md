@@ -3,7 +3,7 @@ Changelog
 ## Unreleased
 
 **FEATURE**
-- Thickness-aware, curvature-regularized myelin split between touching fibers, now the default for segmentation and morphometrics. Myelin no fiber can own is saved to `_seg-myelin-unassigned.png` and reported per fiber (`unassigned_myelin_*` columns); new options `ads_segment --no-myelin-split` / `--separate-fibers` and `ads_morphometrics --myelin-split {thickness_curvature,watershed}`. **Changes morphometrics compared to previous versions** (mean g-ratio about +0.01 on our test sets); use `--myelin-split watershed` to reproduce earlier results. [View pull request](https://github.com/axondeepseg/axondeepseg/pull/1016)
+- Thickness-aware, curvature-regularized myelin split between touching fibers, now the default in `ads_morphometrics` (`--myelin-split {thickness_curvature,watershed}`). Myelin no fiber can own is reported per fiber (`unassigned_myelin_*` columns), and the split masks (`_seg-axonmyelin-split.png`, `_seg-myelin-unassigned*.png`) are saved next to the image unless `--no-split-masks`; segmentation outputs are unchanged. **Changes morphometrics compared to previous versions** (mean g-ratio about +0.01 on our test sets); use `--myelin-split watershed` to reproduce earlier results. [View pull request](https://github.com/axondeepseg/axondeepseg/pull/1016)
 
 ## v5.5.0 (2026-03-31)
 

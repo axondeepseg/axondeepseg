@@ -36,8 +36,10 @@ from AxonDeepSeg.params import (
     instance_im_suffix, instance_suffix, 
     unmyelinated_suffix, unmyelinated_index_suffix,
     nerve_suffix, nerve_morph_suffix, nerve_index_suffix,
-    diameter_overlay_suffix, unassigned_myelin_suffix
+    diameter_overlay_suffix, axonmyelin_split_suffix, unassigned_myelin_suffix,
+    unassigned_myelin_boundary_suffix, unassigned_myelin_nonboundary_suffix,
 )
+from AxonDeepSeg.morphometrics.fiber_split import myelin_split_masks
 
 
 def launch_morphometrics_computation(path_img, path_prediction, axon_shape="circle", allow_large_images=False):
@@ -90,6 +92,39 @@ def launch_morphometrics_computation(path_img, path_prediction, axon_shape="circ
             pred_axon, pred_myelin, path_folder, axon_shape=axon_shape
         )
         write_aggregate_morphometrics(path_folder, aggregate_metrics)
+
+
+def save_myelin_split_masks(path_target, im_axon, im_myelin, labels):
+    """
+    Save the masks of the myelin split next to the image (the inference masks are not changed):
+    '_seg-axonmyelin-split.png' (axonmyelin without the removed myelin: no two fibers touch),
+    '_seg-myelin-unassigned.png' (all removed myelin), '_seg-myelin-unassigned-boundary.png'
+    (boundaries between touching fibers) and '_seg-myelin-unassigned-nonboundary.png' (myelin no
+    fiber can own). '_seg-axonmyelin-split.png' + '_seg-myelin-unassigned.png' = '_seg-axonmyelin.png'.
+
+    :param path_target: path of the image
+    :param im_axon: axon mask
+    :param im_myelin: myelin mask (as predicted)
+    :param labels: fiber label map from get_thickness_curvature_segmentation(im_axon, im_myelin)
+    :return: dict of the saved masks (see fiber_split.myelin_split_masks)
+    """
+    masks = myelin_split_masks(im_axon, im_myelin, labels)
+    base = str(Path(path_target).with_suffix(""))
+    binary = lambda m: m.astype(np.uint8) * params.intensity['binary']
+    axonmyelin = np.zeros(masks['myelin'].shape, np.uint8)
+    axonmyelin[masks['myelin']] = params.intensity['myelin']
+    axonmyelin[np.asarray(im_axon) > 0] = params.intensity['axon']
+    ads.imwrite(base + str(axonmyelin_split_suffix), axonmyelin)
+    ads.imwrite(base + str(unassigned_myelin_suffix), binary(masks['unassigned']))
+    ads.imwrite(base + str(unassigned_myelin_boundary_suffix), binary(masks['boundary']))
+    ads.imwrite(base + str(unassigned_myelin_nonboundary_suffix), binary(masks['nonboundary']))
+    n_myelin = max(int(masks['myelin'].sum() + masks['unassigned'].sum()), 1)
+    pct = lambda m: 100 * int(m.sum()) / n_myelin
+    logger.info(f"Myelin split masks saved: {int(masks['unassigned'].sum())} myelin pixels removed "
+                f"({pct(masks['unassigned']):.2f}%): {int(masks['nonboundary'].sum())} unassigned "
+                f"({pct(masks['nonboundary']):.2f}%), {int(masks['boundary'].sum())} on boundaries "
+                f"between fibers ({pct(masks['boundary']):.2f}%).")
+    return masks
 
 
 def load_mask(current_path_target: Path, semantic_class: str, suffix: str, allow_large_images: bool = False):
@@ -190,13 +225,21 @@ def main(argv=None):
         required=False,
         choices=['thickness_curvature', 'watershed'],
         default='thickness_curvature',
-        help='How myelin is split between touching fibers. \n'
+        help='How myelin is split between touching fibers to measure each fiber. \n'
              'thickness_curvature (default): thickness-aware, curvature-regularized split; myelin no fiber \n'
-             f'    can own is left unassigned and reported per fiber in the unassigned_myelin_* columns \n'
-             f'    (together with the "{unassigned_myelin_suffix}" mask, if present). \n'
-             'watershed: legacy centroid-seeded watershed (nearest-axon split). The \n'
-             f'    "{unassigned_myelin_suffix}" mask, if present, is added back to the myelin first, \n'
-             '    which reproduces the results from before the myelin split was introduced.',
+             '    can own is left unassigned and reported per fiber in the unassigned_myelin_* columns. \n'
+             'watershed: legacy centroid-seeded watershed (nearest-axon split), as in earlier versions.',
+    )
+    ap.add_argument(
+        "--no-split-masks",
+        dest="split_masks",
+        required=False,
+        action='store_false',
+        default=True,
+        help='Do not save the masks of the myelin split. By default (with --myelin-split \n'
+             f'thickness_curvature), "{axonmyelin_split_suffix}" (no two fibers touch), \n'
+             f'"{unassigned_myelin_suffix}" (all removed myelin) and its "-boundary" and \n'
+             '"-nonboundary" parts are saved next to the image. The inference masks are not changed.',
     )
 
     # Processing the arguments
@@ -210,6 +253,7 @@ def main(argv=None):
     diameter_overlay_flag = args["diameter_overlay"]
     allow_large_images = args["allow_large_images"]
     myelin_split = args["myelin_split"]
+    split_masks_flag = args["split_masks"] and myelin_split == 'thickness_curvature'
     if nerve_mode:
         morphometrics_mode = 'nerve'
         target_suffix = nerve_suffix
@@ -292,16 +336,6 @@ def main(argv=None):
                     pred_axon = load_mask(current_path_target, 'axon', axon_suffix, allow_large_images=allow_large_images)
                     pred_myelin = load_mask(current_path_target, 'myelin', myelin_suffix, allow_large_images=allow_large_images)
 
-            # myelin set aside at segmentation because no fiber could own it (see apply_model.remove_unassigned_myelin)
-            pred_unassigned = None
-            if morphometrics_mode in ('myelinated', 'nerve'):
-                path_unassigned = Path(str(current_path_target.with_suffix("")) + str(unassigned_myelin_suffix))
-                if path_unassigned.exists():
-                    pred_unassigned = ads.imread(str(path_unassigned), allow_large_images=allow_large_images)
-                    if myelin_split == 'watershed':
-                        # legacy split: run it on the myelin as originally predicted
-                        pred_myelin = np.maximum(pred_myelin, pred_unassigned)
-                        pred_unassigned = None
 
             if args["sizepixel"] is not None:
                 psm = float(args["sizepixel"])
@@ -333,6 +367,7 @@ def main(argv=None):
                 case 'nerve':
                     arg1 = pred_nerve
                     arg2 = None
+            save_split_masks = split_masks_flag and morphometrics_mode == 'myelinated'
 
             morph_output = get_axon_morphometrics(
                 im_axon=arg1, 
@@ -342,14 +377,18 @@ def main(argv=None):
                 return_index_image=True,
                 return_border_info=True,
                 return_instance_seg=colorization_flag,
-                return_im_axonmyelin_label=colorization_flag,
+                return_im_axonmyelin_label=colorization_flag or save_split_masks,
                 myelin_split=myelin_split,
-                im_unassigned_myelin=pred_unassigned if morphometrics_mode == 'myelinated' else None,
             )
             # unpack the morphometrics output
             stats_dataframe, index_image_array = morph_output[0:2]
+            extra_outputs = list(morph_output[2:])
             if colorization_flag:
-                instance_seg_image, instance_map = morph_output[2:]
+                instance_seg_image = extra_outputs.pop(0)
+            if colorization_flag or save_split_masks:
+                instance_map = extra_outputs.pop(0)
+            if save_split_masks:
+                save_myelin_split_masks(current_path_target, pred_axon, pred_myelin, instance_map)
 
             morph_filename = current_path_target.stem + "_" + filename
 
@@ -424,7 +463,6 @@ def main(argv=None):
                     return_border_info=True,
                     return_instance_seg=colorization_flag,
                     myelin_split=myelin_split,
-                    im_unassigned_myelin=None if pred_unassigned is None else pred_unassigned * (pred_nerve > 0),
                 )
                 stats_dataframe, index_image_array = morph_output[0:2]
                 axon_morph_filename = current_path_target.stem + "_" + str(morph_suffix)

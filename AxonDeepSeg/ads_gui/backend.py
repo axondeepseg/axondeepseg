@@ -19,8 +19,9 @@ from AxonDeepSeg.params import (
     axon_suffix, myelin_suffix, axonmyelin_suffix,
     unmyelinated_suffix, nerve_suffix,
     axonmyelin_index_suffix, unmyelinated_index_suffix, nerve_index_suffix,
-    instance_im_suffix, instance_suffix, diameter_overlay_suffix, unassigned_myelin_suffix,
+    instance_im_suffix, instance_suffix, diameter_overlay_suffix,
 )
+from AxonDeepSeg.morphometrics.launch_morphometrics_computation import save_myelin_split_masks
 from AxonDeepSeg.morphometrics.compute_morphometrics import (
     get_axon_morphometrics, save_axon_morphometrics,
     save_nerve_morphometrics_to_json, remove_outside_nerve, compute_axon_density,
@@ -284,6 +285,7 @@ class MorphometricsThread(QThread):
         self.out_name = "axon_morphometrics.xlsx"
         self.colorize = False
         self.diameter_overlay = False
+        self.split_masks = True  # save the myelin split masks (same default as ads_morphometrics)
         self.cancel_requested = False
 
     def run(self):
@@ -351,17 +353,12 @@ class MorphometricsThread(QThread):
 
         psm = self._resolve_pixel_size(img_path)
         colorize = self.colorize and self.mode == "myelinated"
+        split_masks = self.split_masks and self.mode == "myelinated"
         diameter_overlay = self.diameter_overlay and self.mode == "myelinated"
 
-        pred_unassigned = None
         if self.mode == "myelinated":
             arg1 = self._load_mask(img_path, axon_suffix)
             arg2 = self._load_mask(img_path, myelin_suffix)
-            # myelin set aside at segmentation because no fiber could own it, reported per fiber
-            # in the unassigned_myelin_* columns (same as ads_morphometrics)
-            unassigned_path = img_path.parent / (img_path.stem + str(unassigned_myelin_suffix))
-            if unassigned_path.exists():
-                pred_unassigned = ads.imread(str(unassigned_path))
         elif self.mode == "unmyelinated":
             arg1 = self._load_mask(img_path, unmyelinated_suffix)
             arg2 = None
@@ -381,12 +378,16 @@ class MorphometricsThread(QThread):
             return_index_image=True,
             return_border_info=True,
             return_instance_seg=colorize,
-            return_im_axonmyelin_label=colorize,
-            im_unassigned_myelin=pred_unassigned,
+            return_im_axonmyelin_label=colorize or split_masks,
         )
         stats_dataframe, index_image_array = morph_output[0:2]
+        extra_outputs = list(morph_output[2:])
         if colorize:
-            instance_seg_image, instance_map = morph_output[2:]
+            instance_seg_image = extra_outputs.pop(0)
+        if colorize or split_masks:
+            instance_map = extra_outputs.pop(0)
+        if split_masks:
+            save_myelin_split_masks(img_path, arg1, arg2, instance_map)
 
         out_name = self.out_name or "axon_morphometrics.xlsx"
         if self.mode == "unmyelinated" and out_name == "axon_morphometrics.xlsx":

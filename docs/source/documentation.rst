@@ -313,10 +313,6 @@ The script to launch is called ``ads_segment`` (formerly ``axondeepseg``). It ta
 --allow-large-images
                     Allow processing images that exceed PIL's default decompression bomb pixel limit (~89 million pixels). Use this flag when segmenting very large microscopy images that would otherwise be rejected.
 
---no-myelin-split   Keep the myelin mask exactly as predicted by the model. By default, myelin is split between touching fibers (see *Splitting myelin between touching fibers* below) and the myelin that no fiber can own (mostly filler where three or more fibers meet) is moved from ``_seg-myelin.png`` to ``_seg-myelin-unassigned.png``.
-
---separate-fibers   Also cut the boundaries between touching fibers into ``_seg-axonmyelin.png``, so that no two fibers touch in that mask. ``_seg-axon.png`` and ``_seg-myelin.png`` (used by ``ads_morphometrics``) are not changed. Ignored with ``--no-myelin-split``.
-
 .. NOTE :: You can get the detailed description of all the arguments of the ``ads_segment`` command at any time by using the ``-h`` argument:
    ::
 
@@ -329,7 +325,7 @@ To segment a single microscopy image, specify the path to the image to segment i
 
     ads_segment -i test/__test_files__/__test_demo_files__/image.png
 
-The segmented acquisition will be saved in the same folder as the acquisition image, with the suffix **'_seg-axonmyelin.png'**, in *png* format, along with the binary axon and myelin segmentation masks (with the suffixes **'_seg-axon.png'** and **'_seg-myelin.png'**). In our example, the following output files will be generated: **image_seg-axonmyelin.png'**, **'image_seg-axon.png'** and **'image_seg-myelin.png'**. Unless ``--no-myelin-split`` is used, a fourth mask, **'image_seg-myelin-unassigned.png'**, holds the myelin that was set aside because no fiber can own it; adding it back to **'image_seg-myelin.png'** gives the model's raw myelin prediction.
+The segmented acquisition will be saved in the same folder as the acquisition image, with the suffix **'_seg-axonmyelin.png'**, in *png* format, along with the binary axon and myelin segmentation masks (with the suffixes **'_seg-axon.png'** and **'_seg-myelin.png'**). In our example, the following output files will be generated: **image_seg-axonmyelin.png'**, **'image_seg-axon.png'** and **'image_seg-myelin.png'**.
 
 Segment multiple images of the same resolution
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -388,8 +384,15 @@ The script to launch is called ``ads_morphometrics`` (formerly ``axondeepseg_mor
 
 --myelin-split METHOD
                     How myelin is split between touching fibers to measure each fiber (see *Splitting myelin between touching fibers* below).
-                    **thickness_curvature** (default): thickness-aware, curvature-regularized split. Myelin that no fiber can own is reported per fiber in the ``unassigned_myelin_*`` columns, together with the ``_seg-myelin-unassigned.png`` mask if present.
-                    **watershed**: legacy split (centroid-seeded watershed, roughly the midpoint between touching axons). The ``_seg-myelin-unassigned.png`` mask, if present, is added back to the myelin first, which reproduces the results of earlier versions.
+                    **thickness_curvature** (default): thickness-aware, curvature-regularized split. Myelin that no fiber can own is reported per fiber in the ``unassigned_myelin_*`` columns.
+                    **watershed**: legacy split (centroid-seeded watershed, roughly the midpoint between touching axons), as in earlier versions.
+
+--no-split-masks    Do not save the masks of the myelin split. By default (with ``--myelin-split thickness_curvature``), the following masks are saved next to the image; the segmentation masks are not changed:
+
+                    - ``_seg-axonmyelin-split.png``: the axon+myelin mask without the myelin removed by the split, so that no two fibers touch.
+                    - ``_seg-myelin-unassigned.png``: all removed myelin. ``_seg-axonmyelin-split.png`` plus this mask gives ``_seg-axonmyelin.png``.
+                    - ``_seg-myelin-unassigned-nonboundary.png``: removed myelin that no fiber can own (mostly filler where three or more fibers meet).
+                    - ``_seg-myelin-unassigned-boundary.png``: removed myelin on the boundaries between touching fibers.
 
 Morphometrics of a single image
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -629,7 +632,7 @@ By default for axon shape, that is, `circle`, the equivalent diameter is used. F
    * - fiber_orientation
      - Angle between the 0th axis (rows) and the major axis of the ellipse that has the same second moments as the axon+myelin (fiber) region.
    * - unassigned_myelin_area
-     - Area of the myelin next to this fiber that no fiber could own, in :math:`{\mu}`\ m\ :sup:`2`\ . Includes the myelin the split leaves unassigned and the ``_seg-myelin-unassigned.png`` mask (if present); each unassigned piece is attributed to the nearest fiber(s).
+     - Area of the myelin next to this fiber that no fiber could own (left unassigned by the myelin split), in :math:`{\mu}`\ m\ :sup:`2`\ . Each unassigned piece is attributed to the nearest fiber(s).
    * - unassigned_myelin_fraction
      - ``unassigned_myelin_area / (unassigned_myelin_area + myelin_area)``.
    * - unassigned_myelin_flag
@@ -656,14 +659,14 @@ During the morphometrics computation, AxonDeepSeg internally converts the semant
 Splitting myelin between touching fibers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The segmentation models predict myelin as a single class, so where the sheaths of two fibers touch, the myelin is fused and has to be split between them. Myelin wraps tightly around its axon, so a fiber's outer boundary should follow the shape of its axon, offset by the sheath thickness. By default, AxonDeepSeg splits fused myelin as follows (``AxonDeepSeg/morphometrics/fiber_split.py``):
+The segmentation models predict myelin as a single class, so where the sheaths of two fibers touch, the myelin is fused and has to be split between them to measure each fiber. Myelin wraps tightly around its axon, so a fiber's outer boundary should follow the shape of its axon, offset by the sheath thickness. By default, ``ads_morphometrics`` splits fused myelin as follows (``AxonDeepSeg/morphometrics/fiber_split.py``):
 
 1. Each fiber's myelin thickness *t* is estimated where its sheath does not touch another fiber (median distance to its axon). Fibers with too little free edge get *t* from a thickness-vs-axon-diameter fit over the other fibers.
 2. Fused myelin goes to the fiber with the smallest *distance to its axon / t*. The interface moves away from the midpoint toward the thinner fiber, so a thin-myelin fiber no longer takes part of a thick neighbour's sheath.
 3. Each fiber is smoothed with a morphological opening of radius 0.8 *t*. An ideal fiber (its axon plus a uniform sheath) is unchanged by this whatever the axon's shape, so only wedges, spikes and sharp turns are removed; removed pixels are offered to neighbouring fibers.
 4. Myelin that no fiber can hold is left unassigned. It is mostly filler where three or more fibers meet (about 0.3 % of the myelin on our test sets).
 
-The legacy split (a watershed seeded at axon centroids, which splits fused myelin at roughly the midpoint between axons) is still available with ``ads_morphometrics --myelin-split watershed``, and the raw myelin prediction with ``ads_segment --no-myelin-split``. Note that the default split changes morphometrics compared to earlier versions: on our SEM and TEM test sets, mean myelin thickness decreased by 1 to 2 % and mean g-ratio increased by about 0.01, mostly in small fibers that previously took myelin from their neighbours.
+The split is used to measure each fiber, and its masks are saved next to the image (see ``--no-split-masks``); the segmentation masks themselves are not changed. The legacy split (a watershed seeded at axon centroids, which splits fused myelin at roughly the midpoint between axons) is still available with ``ads_morphometrics --myelin-split watershed``. Note that the default split changes morphometrics compared to earlier versions: on our SEM and TEM test sets, mean myelin thickness decreased by 1 to 2 % and mean g-ratio increased by about 0.01, mostly in small fibers that previously took myelin from their neighbours.
 
 Implementation details
 ~~~~~~~~~~~~~~~~~~~~~~

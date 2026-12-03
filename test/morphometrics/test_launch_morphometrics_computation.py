@@ -16,7 +16,8 @@ from AxonDeepSeg.params import (
     axonmyelin_suffix, axon_suffix, myelin_suffix, morph_suffix,
     index_suffix, axonmyelin_index_suffix, instance_suffix, instance_im_suffix,
     unmyelinated_suffix, unmyelinated_morph_suffix, diameter_overlay_suffix,
-    unassigned_myelin_suffix,
+    unassigned_myelin_suffix, axonmyelin_split_suffix,
+    unassigned_myelin_boundary_suffix, unassigned_myelin_nonboundary_suffix,
 )
 import numpy as np
 import pandas as pd
@@ -46,6 +47,11 @@ class TestCore(object):
 
         if self.morphometricsPath.exists():
             self.morphometricsPath.unlink()
+
+        # myelin split masks saved by default next to the demo image
+        for suffix in (axonmyelin_split_suffix, unassigned_myelin_suffix,
+                       unassigned_myelin_boundary_suffix, unassigned_myelin_nonboundary_suffix):
+            (self.dataPath / f'image{suffix}').unlink(missing_ok=True)
 
         logfile = self.testPath / 'axondeepseg.log'
         if logfile.exists():
@@ -467,49 +473,48 @@ class TestCore(object):
 
         assert (pytest_wrapped_e.type == SystemExit) and (pytest_wrapped_e.value.code == 3)
 
-    @staticmethod
-    def _folder_with_unassigned_myelin(data_path, folder, moved):
-        """Copy of the demo segmentation where `moved` myelin pixels were set aside at segmentation."""
+    def _copy_demo(self, folder):
         folder.mkdir()
-        for f in ['image.png', 'image_seg-axon.png', 'image_seg-axonmyelin.png', 'pixel_size_in_micrometer.txt']:
-            shutil.copy(data_path / f, folder / f)
-        myelin = ads.imread(data_path / 'image_seg-myelin.png') > 0
-        ads.imwrite(folder / 'image_seg-myelin.png', (myelin & ~moved).astype(np.uint8) * 255)
-        if moved.any():
-            ads.imwrite(folder / f'image{unassigned_myelin_suffix}', moved.astype(np.uint8) * 255)
+        for f in ['image.png', 'image_seg-axon.png', 'image_seg-myelin.png', 'image_seg-axonmyelin.png',
+                  'pixel_size_in_micrometer.txt']:
+            shutil.copy(self.dataPath / f, folder / f)
         return folder / 'image.png'
 
     @pytest.mark.unit
-    def test_main_cli_myelin_split_watershed_adds_unassigned_myelin_back(self, tmp_path):
-        myelin = ads.imread(self.dataPath / 'image_seg-myelin.png') > 0
-        moved = np.zeros_like(myelin)
-        moved[100:140] = myelin[100:140]
-        img_legacy = self._folder_with_unassigned_myelin(self.dataPath, tmp_path / 'legacy', np.zeros_like(myelin))
-        img_split = self._folder_with_unassigned_myelin(self.dataPath, tmp_path / 'split', moved)
-
-        for img in (img_legacy, img_split):
-            with pytest.raises(SystemExit) as e:
-                AxonDeepSeg.morphometrics.launch_morphometrics_computation.main(
-                    ["-i", str(img), "--myelin-split", "watershed"])
-            assert e.value.code == 0
-
-        legacy = load_axon_morphometrics(img_legacy.parent / f'image_{morph_suffix}')
-        split = load_axon_morphometrics(img_split.parent / f'image_{morph_suffix}')
-        pd.testing.assert_frame_equal(legacy, split)
-
-    @pytest.mark.unit
-    def test_main_cli_default_split_reports_unassigned_myelin_mask(self, tmp_path):
-        myelin = ads.imread(self.dataPath / 'image_seg-myelin.png') > 0
-        moved = np.zeros_like(myelin)
-        moved[100:140] = myelin[100:140]
-        img = self._folder_with_unassigned_myelin(self.dataPath, tmp_path / 'split', moved)
+    def test_main_cli_saves_myelin_split_masks_by_default(self, tmp_path):
+        img = self._copy_demo(tmp_path / 'demo')
+        inference = {f: ads.imread(img.parent / f) for f in
+                     ['image_seg-axon.png', 'image_seg-myelin.png', 'image_seg-axonmyelin.png']}
 
         with pytest.raises(SystemExit) as e:
             AxonDeepSeg.morphometrics.launch_morphometrics_computation.main(["-i", str(img)])
         assert e.value.code == 0
 
+        # inference masks untouched
+        for f, before in inference.items():
+            assert np.array_equal(ads.imread(img.parent / f), before)
+        read = lambda suffix: ads.imread(img.parent / f'image{suffix}')
+        split = read(axonmyelin_split_suffix)
+        removed, boundary, nonboundary = (read(sfx) > 0 for sfx in
+            (unassigned_myelin_suffix, unassigned_myelin_boundary_suffix, unassigned_myelin_nonboundary_suffix))
+        raw = inference['image_seg-axonmyelin.png']
+        # split axonmyelin + removed myelin = inference axonmyelin
+        assert np.array_equal(split == 255, raw == 255)
+        assert np.array_equal((split == 127) | removed, raw == 127)
+        assert not ((split == 127) & removed).any()
+        assert np.array_equal(removed, boundary | nonboundary) and not (boundary & nonboundary).any()
+        assert boundary.any() and nonboundary.any()
+        # the per-fiber columns report the non-boundary pixels
         df = load_axon_morphometrics(img.parent / f'image_{morph_suffix}')
-        pixel_size = 0.07
-        # every set-aside pixel is attributed to a fiber (on top of what the split itself leaves unassigned)
-        assert df['unassigned_myelin_area'].sum() >= moved.sum() * pixel_size ** 2 * (1 - 1e-6)
-        assert df['unassigned_myelin_flag'].any()
+        assert df['unassigned_myelin_area'].sum() == pytest.approx(nonboundary.sum() * 0.07 ** 2, rel=1e-6)
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize('flags', [['--no-split-masks'], ['--myelin-split', 'watershed']])
+    def test_main_cli_does_not_save_split_masks_when_disabled(self, tmp_path, flags):
+        img = self._copy_demo(tmp_path / 'demo')
+        with pytest.raises(SystemExit) as e:
+            AxonDeepSeg.morphometrics.launch_morphometrics_computation.main(["-i", str(img)] + flags)
+        assert e.value.code == 0
+        for suffix in (axonmyelin_split_suffix, unassigned_myelin_suffix,
+                       unassigned_myelin_boundary_suffix, unassigned_myelin_nonboundary_suffix):
+            assert not (img.parent / f'image{suffix}').exists()

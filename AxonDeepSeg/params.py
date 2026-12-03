@@ -5,7 +5,11 @@ from pathlib import Path
 axonmyelin_suffix = Path('_seg-axonmyelin.png')         # axon + myelin segmentation suffix file name
 axon_suffix = Path('_seg-axon.png')                     # axon segmentation suffix file name
 myelin_suffix = Path('_seg-myelin.png')                 # myelin segmentation suffix file name
-unassigned_myelin_suffix = Path('_seg-myelin-unassigned.png')  # myelin no fiber can own (multi-fiber junctions, flaps)
+# myelin split masks written by ads_morphometrics (see morphometrics/fiber_split.py); the inference masks are not changed
+axonmyelin_split_suffix = Path('_seg-axonmyelin-split.png')  # axonmyelin with removed myelin taken out: no two fibers touch
+unassigned_myelin_suffix = Path('_seg-myelin-unassigned.png')  # all myelin removed by the split (= boundary + nonboundary)
+unassigned_myelin_boundary_suffix = Path('_seg-myelin-unassigned-boundary.png')  # boundaries between touching fibers
+unassigned_myelin_nonboundary_suffix = Path('_seg-myelin-unassigned-nonboundary.png')  # myelin no fiber can own (junction filler, flaps)
 index_suffix = Path('_index.png')                       # image with the index of the axons
 axonmyelin_index_suffix = Path('_axonmyelin_index.png') # Colored axonmyelin segmentation + the index image
 unmyelinated_suffix = Path('_seg-uaxon.png')            # unmyelinated axon segmentation suffix file name
