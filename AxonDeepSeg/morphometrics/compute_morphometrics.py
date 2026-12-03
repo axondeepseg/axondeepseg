@@ -21,6 +21,7 @@ from matplotlib.figure import Figure
 from AxonDeepSeg.ads_utils import convert_path, imread
 from AxonDeepSeg import postprocessing, params
 from AxonDeepSeg.visualization.colorization import colorize_instance_segmentation
+from AxonDeepSeg.morphometrics.fiber_split import get_thickness_curvature_segmentation
 
 
 def get_pixelsize(path_pixelsize_file):
@@ -108,7 +109,8 @@ def get_axon_morphometrics(
         return_index_image=False, 
         return_border_info=True,
         return_instance_seg=False,
-        return_im_axonmyelin_label=False
+        return_im_axonmyelin_label=False,
+        myelin_split="thickness_curvature"
     ):
     """
     Find each axon and compute axon-wise morphometric data, e.g., equivalent diameter, eccentricity, etc.
@@ -124,7 +126,16 @@ def get_axon_morphometrics(
     :param return_border_info (optional): Flag to output if axons touch the image border along with their bounding box 
     :param return_instance_seg (optional): To return a colorized instance map of the axonmyelin 
     :param return_im_axonmyelin_label (optional): To return the raw instance map of the axonmyelin mask
-    
+    :param myelin_split (optional): How myelin is split between touching fibers. "thickness_curvature" (default)
+                                    uses a thickness-aware, curvature-regularized split (see
+                                    morphometrics/fiber_split.py); myelin at multi-fiber junctions that no fiber can
+                                    plausibly own is left unassigned. "watershed" uses the legacy centroid-seeded
+                                    watershed (nearest-axon split).
+                                    With a myelin mask, the myelin the split leaves unassigned is attributed to the
+                                    nearest fiber(s) and reported per fiber: 'unassigned_myelin_area' (um^2),
+                                    'unassigned_myelin_fraction' (unassigned / (unassigned + own myelin)) and
+                                    'unassigned_myelin_flag' (fraction > params.unassigned_myelin_flag_fraction).
+
     :return: Array(dict): dictionaries containing morphometric results for each axon
     """
 
@@ -152,13 +163,30 @@ def get_axon_morphometrics(
         ind_centroid = ([int(props.centroid[0]) for props in axon_objects],
                         [int(props.centroid[1]) for props in axon_objects])
 
-        im_axonmyelin_label = get_watershed_segmentation(im_axon, im_myelin, ind_centroid)
+        if myelin_split == "watershed":
+            im_axonmyelin_label = get_watershed_segmentation(im_axon, im_myelin, ind_centroid)
+        elif myelin_split == "thickness_curvature":
+            # Labels match im_axon_label (same measure.label call), so fibers are looked up by label id below.
+            # Other variants (axon-informed curvature bound, angularly varying thickness, filling junction
+            # myelin) are described in fiber_split.py and could be exposed here as additional options.
+            im_axonmyelin_label = get_thickness_curvature_segmentation(im_axon, im_myelin)
+        else:
+            raise ValueError(f"Unknown myelin_split method: {myelin_split}")
 
         if return_instance_seg:
             im_instance_seg = colorize_instance_segmentation(im_axonmyelin_label)
-        
+
         # Measure properties of each axonmyelin object
         axonmyelin_objects = measure.regionprops(im_axonmyelin_label)
+
+        # Myelin the split left unassigned (belongs to no fiber). Attribute each piece to the nearest
+        # fiber(s) by BFS from the fibers, to count it per fiber.
+        unassigned = (np.asarray(im_myelin) > 0) & (im_axonmyelin_label == 0) & ~(np.asarray(im_axon) > 0)
+        unassigned_px_per_label = np.zeros(int(im_axonmyelin_label.max()) + 1, np.int64)
+        if unassigned.any():
+            attributed = watershed(np.zeros(im_axonmyelin_label.shape, np.uint8), im_axonmyelin_label,
+                                   mask=(im_axonmyelin_label > 0) | unassigned)
+            unassigned_px_per_label = np.bincount(attributed[unassigned], minlength=len(unassigned_px_per_label))
 
     # Create list of the exiting labels
     if im_myelin is not None:
@@ -208,12 +236,19 @@ def get_axon_morphometrics(
                 'myelin_thickness': np.nan,
                 'myelin_area': np.nan,
                 'axonmyelin_area': np.nan,
-                'axonmyelin_perimeter': np.nan
+                'axonmyelin_perimeter': np.nan,
+                'unassigned_myelin_area': np.nan,
+                'unassigned_myelin_fraction': np.nan,
+                'unassigned_myelin_flag': False
             }
             stats.update(myelin_stats)
 
             # Find label of axonmyelin corresponding to axon centroid
-            label_axonmyelin = im_axonmyelin_label[int(y0), int(x0)]
+            if myelin_split == "watershed":
+                label_axonmyelin = im_axonmyelin_label[int(y0), int(x0)]
+            else:
+                # centroid of a non-convex axon may fall in another fiber's myelin; use the label id directly
+                label_axonmyelin = prop_axon.label if prop_axon.label in axonmyelin_labels_list else 0
 
             if label_axonmyelin:
                 idx = axonmyelin_labels_list.index(label_axonmyelin)
@@ -231,6 +266,13 @@ def get_axon_morphometrics(
                 axonmyelin_area = (pixelsize ** 2) * prop_axonmyelin.area
                 # Perimeter of axonmyelin instance (outer perimeter of myelin) in micrometers
                 axonmyelin_perimeter = prop_axonmyelin.perimeter * pixelsize
+
+                # Unassigned myelin attributed to this fiber
+                n_unassigned = int(unassigned_px_per_label[label_axonmyelin])
+                unassigned_fraction = n_unassigned / max(n_unassigned + _res2, 1)
+                stats['unassigned_myelin_area'] = (pixelsize ** 2) * n_unassigned
+                stats['unassigned_myelin_fraction'] = unassigned_fraction
+                stats['unassigned_myelin_flag'] = bool(unassigned_fraction > params.unassigned_myelin_flag_fraction)
 
                 try:
                     stats['gratio'] = (axon_diam / 2) / (axon_diam / 2 + myelin_thickness)

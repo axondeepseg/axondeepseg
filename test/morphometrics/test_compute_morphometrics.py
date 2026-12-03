@@ -234,7 +234,8 @@ class TestCore(object):
             self.pred_axon,
             str(self.test_folder_path),
             im_myelin=self.pred_myelin,
-            axon_shape=self.axon_shape
+            axon_shape=self.axon_shape,
+            myelin_split="watershed"
             )
         print("The values are ", stats_dataframe['gratio'][1], stats_dataframe['axon_diam'][1], stats_dataframe['myelin_thickness'][1])
 
@@ -246,9 +247,57 @@ class TestCore(object):
             self.bad_pred_axon,
             str(self.test_folder_path),
             im_myelin=self.bad_pred_myelin,
+            axon_shape=self.axon_shape,
+            myelin_split="watershed"
+            )
+        # legacy split: the centroid of this curved axon falls outside the mask, so no fiber is found -> NaN
+        assert np.isnan(stats_dataframe['gratio'][0])
+
+    @pytest.mark.unit
+    def test_get_axon_morphometrics_curved_axon_found_with_default_split(self):
+        # default split looks fibers up by label id, so the curved axon whose centroid is outside the mask is found
+        stats_dataframe = get_axon_morphometrics(
+            self.bad_pred_axon,
+            str(self.test_folder_path),
+            im_myelin=self.bad_pred_myelin,
             axon_shape=self.axon_shape
             )
-        assert np.isnan(stats_dataframe['gratio'][0])
+        assert np.isfinite(stats_dataframe['gratio'][0])
+        assert 0 < stats_dataframe['gratio'][0] < 1
+
+    @pytest.mark.unit
+    def test_get_axon_morphometrics_default_split_reference_values_on_demo_masks(self):
+        # Regression values for the default myelin split (thickness_curvature) on the demo segmentation.
+        # Legacy watershed on the same masks: mean g-ratio 0.61942, mean myelin thickness 0.69714 um.
+        df = get_axon_morphometrics(self.pred_axon, im_myelin=self.pred_myelin, pixel_size=self.pixelsizeValue)
+        assert len(df) == 298
+        assert df['gratio'].notna().sum() == 298
+        assert df['gratio'].mean() == pytest.approx(0.63197, abs=1e-4)
+        assert df['gratio'].median() == pytest.approx(0.63068, abs=1e-4)
+        assert df['myelin_thickness'].mean() == pytest.approx(0.67909, abs=1e-4)
+        assert df['unassigned_myelin_area'].sum() == pytest.approx(17.3852, rel=1e-3)
+        assert df['unassigned_myelin_flag'].sum() == 7
+
+    @pytest.mark.unit
+    def test_get_axon_morphometrics_split_conserves_myelin(self):
+        # the new split only moves myelin between fibers or to "unassigned": nothing is lost or counted twice
+        df_ws = get_axon_morphometrics(self.pred_axon, im_myelin=self.pred_myelin,
+                                       pixel_size=self.pixelsizeValue, myelin_split="watershed")
+        df_new = get_axon_morphometrics(self.pred_axon, im_myelin=self.pred_myelin, pixel_size=self.pixelsizeValue)
+        assert (df_new['myelin_area'].sum() + df_new['unassigned_myelin_area'].sum()) == \
+            pytest.approx(df_ws['myelin_area'].sum(), rel=1e-6)
+        # the legacy split leaves no myelin unassigned
+        assert df_ws['unassigned_myelin_area'].sum() == 0
+
+    @pytest.mark.unit
+    def test_get_axon_morphometrics_unassigned_columns_match_split_masks(self):
+        from AxonDeepSeg.morphometrics.fiber_split import get_thickness_curvature_segmentation, myelin_split_masks
+        df = get_axon_morphometrics(self.pred_axon, im_myelin=self.pred_myelin, pixel_size=self.pixelsizeValue)
+        labels = get_thickness_curvature_segmentation(self.pred_axon, self.pred_myelin)
+        masks = myelin_split_masks(self.pred_axon, self.pred_myelin, labels)
+        # every unassigned (non-boundary) pixel is attributed to exactly one fiber
+        assert df['unassigned_myelin_area'].sum() == pytest.approx(
+            masks['nonboundary'].sum() * self.pixelsizeValue ** 2, rel=1e-9)
 
     @pytest.mark.unit
     def test_get_axon_morphometrics_with_myelin_mask_simulated_axons(self):
@@ -763,7 +812,10 @@ class TestCore(object):
         )
 
         reference_stats_dataframe = load_axon_morphometrics(str(path_morphometrics_reference))
-        new_stats_dataframe = get_axon_morphometrics(self.pred_axon, str(self.test_folder_path), im_myelin=self.pred_myelin)
+        # reference_morphometrics.pkl was generated with the legacy watershed split
+        new_stats_dataframe = get_axon_morphometrics(
+            self.pred_axon, str(self.test_folder_path), im_myelin=self.pred_myelin, myelin_split="watershed"
+        )
 
         for column in reference_stats_dataframe:
             column_ref_vals = reference_stats_dataframe[column].to_numpy()

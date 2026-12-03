@@ -223,6 +223,48 @@ class TestCore(object):
     
     @pytest.mark.skipif(sys.platform == 'linux', reason="Can't test GUI on Linux")
     @pytest.mark.integration
+    def test_remove_axons_ctrl_click_on_unassigned_myelin_removes_nothing(self, make_napari_viewer):
+        # The myelin split leaves some myelin unassigned (label 0). Ctrl-clicking it must not erase
+        # every label-0 pixel of the masks.
+        try:
+            viewer = make_napari_viewer(show=False)
+            wdg = ADSplugin(viewer)
+            viewer.add_image(imread(self.image_path), rgb=False)
+            wdg._on_layer_added(ImageLoadedEvent(imread(self.image_path)))
+            with patch('PyQt5.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(self.mask_path), '')):
+                with patch('AxonDeepSeg.ads_napari._widget.ADSplugin.show_ok_cancel_message', return_value=(False, '')):
+                    QTest.mouseClick(wdg.load_mask_button, Qt.LeftButton)
+            with patch("AxonDeepSeg.ads_napari._widget.ADSplugin.show_info_message", return_value=True):
+                QTest.mouseClick(wdg.remove_axons_button, Qt.LeftButton)
+            assert wdg.remove_axon_state == True
+
+            myelin_layer = wdg.get_myelin_layer()
+            axon_layer = wdg.get_axon_layer()
+            myelin_px = np.argwhere(myelin_layer.data > 0)
+            clicked, other = tuple(myelin_px[0]), tuple(myelin_px[-1])
+            wdg.im_axonmyelin_label[clicked] = 0
+            wdg.im_axonmyelin_label[other] = 0
+            myelin_before = myelin_layer.data.copy()
+            axon_before = axon_layer.data.copy()
+
+            class ClickEvent:
+                position = clicked
+                modifiers = [keys.CONTROL]
+
+            with patch("AxonDeepSeg.ads_napari._widget.show_info") as info:
+                wdg._on_image_click(viewer.layers[0], ClickEvent())
+            info.assert_called_once()
+            assert np.array_equal(myelin_layer.data, myelin_before)
+            assert np.array_equal(axon_layer.data, axon_before)
+        finally:
+            try:
+                viewer.layers.clear()
+                time.sleep(0.1)
+            except Exception as e:
+                print(f"Error during cleanup: {e}")
+
+    @pytest.mark.skipif(sys.platform == 'linux', reason="Can't test GUI on Linux")
+    @pytest.mark.integration
     def test_on_remove_axons_click_no_morphometrics_computed(self, make_napari_viewer):
         try:
             ## User opens plugin

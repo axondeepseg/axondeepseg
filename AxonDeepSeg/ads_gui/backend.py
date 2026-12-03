@@ -21,6 +21,7 @@ from AxonDeepSeg.params import (
     axonmyelin_index_suffix, unmyelinated_index_suffix, nerve_index_suffix,
     instance_im_suffix, instance_suffix, diameter_overlay_suffix,
 )
+from AxonDeepSeg.morphometrics.launch_morphometrics_computation import save_myelin_split_masks
 from AxonDeepSeg.morphometrics.compute_morphometrics import (
     get_axon_morphometrics, save_axon_morphometrics,
     save_nerve_morphometrics_to_json, remove_outside_nerve, compute_axon_density,
@@ -284,6 +285,7 @@ class MorphometricsThread(QThread):
         self.out_name = "axon_morphometrics.xlsx"
         self.colorize = False
         self.diameter_overlay = False
+        self.split_masks = True  # save the myelin split masks (same default as ads_morphometrics)
         self.cancel_requested = False
 
     def run(self):
@@ -351,6 +353,7 @@ class MorphometricsThread(QThread):
 
         psm = self._resolve_pixel_size(img_path)
         colorize = self.colorize and self.mode == "myelinated"
+        split_masks = self.split_masks and self.mode == "myelinated"
         diameter_overlay = self.diameter_overlay and self.mode == "myelinated"
 
         if self.mode == "myelinated":
@@ -375,11 +378,16 @@ class MorphometricsThread(QThread):
             return_index_image=True,
             return_border_info=True,
             return_instance_seg=colorize,
-            return_im_axonmyelin_label=colorize,
+            return_im_axonmyelin_label=colorize or split_masks,
         )
         stats_dataframe, index_image_array = morph_output[0:2]
+        extra_outputs = list(morph_output[2:])
         if colorize:
-            instance_seg_image, instance_map = morph_output[2:]
+            instance_seg_image = extra_outputs.pop(0)
+        if colorize or split_masks:
+            instance_map = extra_outputs.pop(0)
+        if split_masks:
+            save_myelin_split_masks(img_path, arg1, arg2, instance_map)
 
         out_name = self.out_name or "axon_morphometrics.xlsx"
         if self.mode == "unmyelinated" and out_name == "axon_morphometrics.xlsx":
