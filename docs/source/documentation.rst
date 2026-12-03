@@ -387,12 +387,7 @@ The script to launch is called ``ads_morphometrics`` (formerly ``axondeepseg_mor
                     **thickness_curvature** (default): thickness-aware, curvature-regularized split. Myelin that no fiber can own is reported per fiber in the ``unassigned_myelin_*`` columns.
                     **watershed**: legacy split (centroid-seeded watershed, roughly the midpoint between touching axons), as in earlier versions.
 
---no-split-masks    Do not save the masks of the myelin split. By default (with ``--myelin-split thickness_curvature``), the following masks are saved next to the image; the segmentation masks are not changed:
-
-                    - ``_seg-axonmyelin-split.png``: the axon+myelin mask without the myelin removed by the split, so that no two fibers touch.
-                    - ``_seg-myelin-unassigned.png``: all removed myelin. ``_seg-axonmyelin-split.png`` plus this mask gives ``_seg-axonmyelin.png``.
-                    - ``_seg-myelin-unassigned-nonboundary.png``: removed myelin that no fiber can own (mostly filler where three or more fibers meet).
-                    - ``_seg-myelin-unassigned-boundary.png``: removed myelin on the boundaries between touching fibers.
+--no-split-masks    Do not save the masks of the myelin split (``_seg-axonmyelin-split.png`` and ``_seg-myelin-unassigned*.png``, see *Splitting myelin between touching fibers* below). They are saved by default with ``--myelin-split thickness_curvature``.
 
 Morphometrics of a single image
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -400,7 +395,7 @@ Before computing the morphometrics of an image, make sure it has been segmented 
 
     ads_morphometrics -i test/__test_files__/__test_demo_files__/image.png -a circle -f axon_morphometrics 
 
-This generates a **'image_axon_morphometrics.xlsx'** file in the image directory::
+This generates a **'image_axon_morphometrics.xlsx'** file in the image directory, along with the masks of the myelin split (see *Splitting myelin between touching fibers* below)::
 
     __test_demo_files__/
     ├── image.png
@@ -408,6 +403,10 @@ This generates a **'image_axon_morphometrics.xlsx'** file in the image directory
     ├── image_seg-axonmyelin.png
     ├── image_seg-myelin.png
     ├── image_axon_morphometrics.xlsx
+    ├── image_seg-axonmyelin-split.png
+    ├── image_seg-myelin-unassigned.png
+    ├── image_seg-myelin-unassigned-boundary.png
+    ├── image_seg-myelin-unassigned-nonboundary.png
     └── pixel_size_in_micrometer.txt
 
 .. NOTE 1:: If name of the excel file is not provided using the `-f` flag of the CLI, the morphometrics will be saved as the original image name with suffix "axon_morphometrics.xlsx". However, if custom filename is provided, then the morphometrics will be saved as the original image name with suffix "custom filename".
@@ -659,14 +658,88 @@ During the morphometrics computation, AxonDeepSeg internally converts the semant
 Splitting myelin between touching fibers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The segmentation models predict myelin as a single class, so where the sheaths of two fibers touch, the myelin is fused and has to be split between them to measure each fiber. Myelin wraps tightly around its axon, so a fiber's outer boundary should follow the shape of its axon, offset by the sheath thickness. By default, ``ads_morphometrics`` splits fused myelin as follows (``AxonDeepSeg/morphometrics/fiber_split.py``):
+The segmentation models predict myelin as a single class, so where the sheaths of two fibers touch, the myelin is fused and has to be split between them to measure each fiber. Myelin wraps tightly around its axon, so a fiber's outer boundary should follow the shape of its axon, offset by the sheath thickness. Splitting fused myelin at the midpoint between axons (the legacy watershed) ignores this: a thin-myelin fiber touching a thick-myelin one takes part of its neighbour's sheath, and the boundary between them often makes sharp turns that a sheath of roughly uniform thickness could not produce.
+
+The example below (TEM, mouse corpus callosum) shows the fibers measured by the legacy split and by the new split: the legacy split gives fibers spikes and wedges that reach into their neighbours' sheaths, which the new split removes.
+
+.. image:: https://raw.githubusercontent.com/axondeepseg/doc-figures/main/morphometrics/myelin_split_comparison.png
+
+.. image:: https://raw.githubusercontent.com/axondeepseg/doc-figures/main/morphometrics/myelin_split_before_after.gif
+   :width: 500px
+
+How it works
+^^^^^^^^^^^^
+
+By default, ``ads_morphometrics`` splits fused myelin as follows (``AxonDeepSeg/morphometrics/fiber_split.py``):
 
 1. Each fiber's myelin thickness *t* is estimated where its sheath does not touch another fiber (median distance to its axon). Fibers with too little free edge get *t* from a thickness-vs-axon-diameter fit over the other fibers.
 2. Fused myelin goes to the fiber with the smallest *distance to its axon / t*. The interface moves away from the midpoint toward the thinner fiber, so a thin-myelin fiber no longer takes part of a thick neighbour's sheath.
 3. Each fiber is smoothed with a morphological opening of radius 0.8 *t*. An ideal fiber (its axon plus a uniform sheath) is unchanged by this whatever the axon's shape, so only wedges, spikes and sharp turns are removed; removed pixels are offered to neighbouring fibers.
 4. Myelin that no fiber can hold is left unassigned. It is mostly filler where three or more fibers meet (about 0.3 % of the myelin on our test sets).
 
-The split is used to measure each fiber, and its masks are saved next to the image (see ``--no-split-masks``); the segmentation masks themselves are not changed. The legacy split (a watershed seeded at axon centroids, which splits fused myelin at roughly the midpoint between axons) is still available with ``ads_morphometrics --myelin-split watershed``. Note that the default split changes morphometrics compared to earlier versions: on our SEM and TEM test sets, mean myelin thickness decreased by 1 to 2 % and mean g-ratio increased by about 0.01, mostly in small fibers that previously took myelin from their neighbours.
+Usage
+^^^^^
+
+The split is on by default: running morphometrics as usual measures every fiber with it and saves its masks next to the image::
+
+    ads_morphometrics -i test/__test_files__/__test_demo_files__/image.png
+
+The segmentation masks (``_seg-axon.png``, ``_seg-myelin.png``, ``_seg-axonmyelin.png``) are never changed; the split is saved as additional masks:
+
+.. list-table::
+   :widths: 40 60
+   :header-rows: 1
+
+   * - File
+     - Content
+   * - ``image_seg-axonmyelin-split.png``
+     - The axon+myelin mask without the myelin removed by the split: every fiber is separated from its neighbours (no two fibers touch). Same format as ``_seg-axonmyelin.png`` (axon 255, myelin 127).
+   * - ``image_seg-myelin-unassigned.png``
+     - All the myelin removed by the split. ``_seg-axonmyelin-split.png`` plus this mask gives back ``_seg-axonmyelin.png`` exactly.
+   * - ``image_seg-myelin-unassigned-nonboundary.png``
+     - Removed myelin that no fiber can own (mostly filler where three or more fibers meet). This is the myelin reported in the ``unassigned_myelin_*`` columns.
+   * - ``image_seg-myelin-unassigned-boundary.png``
+     - Removed myelin on the boundaries between touching fibers (a line about 2 pixels wide). These pixels belong to their fibers and are counted in their measurements; they are only removed in ``_seg-axonmyelin-split.png`` to separate the fibers.
+
+The image below zooms on the same example: on the left, the axon+myelin mask from the segmentation; on the right, ``_seg-axonmyelin-split.png`` with the removed myelin overlaid (red: ``_seg-myelin-unassigned-nonboundary.png``, cyan: ``_seg-myelin-unassigned-boundary.png``).
+
+.. image:: https://raw.githubusercontent.com/axondeepseg/doc-figures/main/morphometrics/myelin_split_masks.png
+
+To compute morphometrics without saving these masks, use ``--no-split-masks``::
+
+    ads_morphometrics -i image.png --no-split-masks
+
+To measure fibers with the legacy watershed split, as in earlier versions of AxonDeepSeg (no split masks are saved in this case)::
+
+    ads_morphometrics -i image.png --myelin-split watershed
+
+**Checking the split.** Use ``-c`` to also save the colorized instance segmentation, which shows the myelin assigned to each fiber. In the morphometrics file, ``unassigned_myelin_area`` and ``unassigned_myelin_fraction`` give, for each fiber, how much myelin next to it was left unassigned, and ``unassigned_myelin_flag`` is True when that is more than 10 % of the fiber's myelin. Flagged fibers are typically cut by the image border or sit in crowded junctions; sorting the file by ``unassigned_myelin_fraction`` is a quick way to find the fibers worth reviewing.
+
+**Standalone GUI and napari.** Computing morphometrics from the AxonDeepSeg standalone GUI saves the same masks. In the napari plugin, morphometrics and the *Remove axons* tool use the same split; clicking on unassigned myelin with the *Remove axons* tool removes nothing, since it belongs to no axon.
+
+**Python.** The split can also be used directly on axon and myelin masks:
+
+.. code-block:: python
+
+   from AxonDeepSeg import ads_utils
+   from AxonDeepSeg.morphometrics.compute_morphometrics import get_axon_morphometrics
+   from AxonDeepSeg.morphometrics.fiber_split import get_thickness_curvature_segmentation, myelin_split_masks
+
+   axon = ads_utils.imread("image_seg-axon.png") > 0
+   myelin = ads_utils.imread("image_seg-myelin.png") > 0
+
+   # morphometrics with the new split (default) or the legacy one
+   stats = get_axon_morphometrics(axon, im_myelin=myelin, pixel_size=0.07)
+   stats_legacy = get_axon_morphometrics(axon, im_myelin=myelin, pixel_size=0.07, myelin_split="watershed")
+
+   # instance map (label k+1 is the fiber of the k-th axon) and the split masks
+   labels = get_thickness_curvature_segmentation(axon, myelin)
+   masks = myelin_split_masks(axon, myelin, labels)  # 'myelin', 'unassigned', 'boundary', 'nonboundary'
+
+Effect on morphometrics
+^^^^^^^^^^^^^^^^^^^^^^^
+
+The default split changes morphometrics compared to earlier versions of AxonDeepSeg. On our SEM and TEM test sets, axon diameters are unchanged, mean myelin thickness decreased by 1 to 2 % and mean g-ratio increased by about 0.01, mostly in small fibers that previously took myelin from their neighbours. Against manually drawn boundaries between touching fibers (40 TEM images), the share of myelin given to the wrong fiber near contacts dropped from 5.9 % to 3.1 %. Use ``--myelin-split watershed`` to reproduce results obtained with earlier versions.
 
 Implementation details
 ~~~~~~~~~~~~~~~~~~~~~~
