@@ -35,6 +35,7 @@ from jinja2 import Environment, FileSystemLoader
 from AxonDeepSeg import ads_utils, segment, postprocessing, params
 from AxonDeepSeg.qa.metrics_qa import MetricsQA
 import AxonDeepSeg.morphometrics.compute_morphometrics as compute_morphs
+from AxonDeepSeg.morphometrics.fiber_split import get_thickness_curvature_segmentation
 from AxonDeepSeg.params import axonmyelin_suffix, axon_suffix, myelin_suffix
 from AxonDeepSeg.visualization.colorization import colorize_instance_segmentation
 import nnunetv2.inference.predict_from_raw_data as nnunet_predictor
@@ -421,6 +422,12 @@ class ADSplugin(QWidget):
 
                         # Check if background pixel
                         if axon_layer.data[cords[0], cords[1]] == 0 and myelin_layer.data[cords[0], cords[1]] == 0:
+                            return
+
+                        # Myelin that no fiber owns (label 0, e.g. filler at multi-fiber junctions) belongs to no
+                        # axon: removing "label 0" would erase every unassigned myelin pixel in the image.
+                        if index == 0:
+                            show_info("This myelin is not assigned to any axon - click inside an axon or its own myelin.")
                             return
 
                         axon_layer._save_history(
@@ -822,15 +829,8 @@ class ADSplugin(QWidget):
                 axon_data = axon_layer.data
                 myelin_data = myelin_layer.data
 
-                # Label each axon object
-                im_axon_label = measure.label(axon_data)
-                # Measure properties for each axon object
-                axon_objects = measure.regionprops(im_axon_label)
-
-                ind_centroid = ([int(props.centroid[0]) for props in axon_objects],
-                                [int(props.centroid[1]) for props in axon_objects])
-
-                self.im_axonmyelin_label = compute_morphs.get_watershed_segmentation(axon_data, myelin_data, ind_centroid)
+                # same instance segmentation as morphometrics (see morphometrics/fiber_split.py)
+                self.im_axonmyelin_label = get_thickness_curvature_segmentation(axon_data, myelin_data)
 
             self.remove_axon_state = not self.remove_axon_state
 

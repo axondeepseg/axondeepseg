@@ -9,6 +9,7 @@ from AxonDeepSeg.apply_model import (
     extract_from_nnunet_prediction,
     find_folds,
     remove_unassigned_myelin,
+    cut_fiber_boundaries,
 )
 
 from AxonDeepSeg import ads_utils
@@ -159,8 +160,9 @@ class TestCore(object):
 
     @pytest.mark.unit
     @pytest.mark.parametrize('split_myelin', [True, False])
+    @pytest.mark.parametrize('separate_fibers', [False, True])
     def test_axon_segmentation_creates_axonmyelin_for_three_classes(
-        self, tmp_path, monkeypatch, split_myelin
+        self, tmp_path, monkeypatch, split_myelin, separate_fibers
     ):
         input_path = tmp_path / 'image.png'
         input_path.touch()
@@ -212,6 +214,7 @@ class TestCore(object):
             model_type='light',
             backend='torch',
             split_myelin=split_myelin,
+            separate_fibers=separate_fibers,
         )
 
         assert (tmp_path / 'image_seg-axonmyelin.png').is_file()
@@ -263,6 +266,26 @@ class TestCore(object):
         assert remove_unassigned_myelin(path_axon, path_myelin) == 0
         assert np.array_equal(ads_utils.imread(path_myelin) > 0, myelin)
         assert not (ads_utils.imread(tmp_path / 'img_seg-myelin-unassigned.png') > 0).any()
+
+    @pytest.mark.unit
+    def test_cut_fiber_boundaries_separates_fibers_in_axonmyelin_only(self, tmp_path):
+        from skimage import measure
+        from AxonDeepSeg.visualization.merge_masks import merge_masks
+        path_axon, path_myelin, myelin, orphan, _ = self._write_three_fibers_with_junction(tmp_path)
+        _, labels = remove_unassigned_myelin(path_axon, path_myelin, return_labels=True)
+        merge_masks(path_axon, path_myelin)
+        path_axonmyelin = tmp_path / 'img_seg-axonmyelin.png'
+        before = ads_utils.imread(path_axonmyelin)
+        myelin_mask_before = ads_utils.imread(path_myelin)
+        assert measure.label(before > 0, connectivity=2).max() == 2  # 3 fused fibers + orphan blob
+
+        n_cut = cut_fiber_boundaries(path_axonmyelin, labels)
+
+        after = ads_utils.imread(path_axonmyelin)
+        assert n_cut > 0
+        assert measure.label(after > 0, connectivity=2).max() == 4  # 3 separate fibers + orphan blob
+        assert np.array_equal(after == 255, before == 255)  # axons untouched
+        assert np.array_equal(ads_utils.imread(path_myelin), myelin_mask_before)  # myelin mask untouched
 
     @pytest.mark.unit
     def test_remove_unassigned_myelin_rejects_wrong_filename(self, tmp_path):

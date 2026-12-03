@@ -16,7 +16,10 @@ from AxonDeepSeg.params import (
     axonmyelin_suffix, axon_suffix, myelin_suffix, morph_suffix,
     index_suffix, axonmyelin_index_suffix, instance_suffix, instance_im_suffix,
     unmyelinated_suffix, unmyelinated_morph_suffix, diameter_overlay_suffix,
+    unassigned_myelin_suffix,
 )
+import numpy as np
+import pandas as pd
 
 
 class TestCore(object):
@@ -463,3 +466,50 @@ class TestCore(object):
         tmp_axon.rename(axon_mask)
 
         assert (pytest_wrapped_e.type == SystemExit) and (pytest_wrapped_e.value.code == 3)
+
+    @staticmethod
+    def _folder_with_unassigned_myelin(data_path, folder, moved):
+        """Copy of the demo segmentation where `moved` myelin pixels were set aside at segmentation."""
+        folder.mkdir()
+        for f in ['image.png', 'image_seg-axon.png', 'image_seg-axonmyelin.png', 'pixel_size_in_micrometer.txt']:
+            shutil.copy(data_path / f, folder / f)
+        myelin = ads.imread(data_path / 'image_seg-myelin.png') > 0
+        ads.imwrite(folder / 'image_seg-myelin.png', (myelin & ~moved).astype(np.uint8) * 255)
+        if moved.any():
+            ads.imwrite(folder / f'image{unassigned_myelin_suffix}', moved.astype(np.uint8) * 255)
+        return folder / 'image.png'
+
+    @pytest.mark.unit
+    def test_main_cli_myelin_split_watershed_adds_unassigned_myelin_back(self, tmp_path):
+        myelin = ads.imread(self.dataPath / 'image_seg-myelin.png') > 0
+        moved = np.zeros_like(myelin)
+        moved[100:140] = myelin[100:140]
+        img_legacy = self._folder_with_unassigned_myelin(self.dataPath, tmp_path / 'legacy', np.zeros_like(myelin))
+        img_split = self._folder_with_unassigned_myelin(self.dataPath, tmp_path / 'split', moved)
+
+        for img in (img_legacy, img_split):
+            with pytest.raises(SystemExit) as e:
+                AxonDeepSeg.morphometrics.launch_morphometrics_computation.main(
+                    ["-i", str(img), "--myelin-split", "watershed"])
+            assert e.value.code == 0
+
+        legacy = load_axon_morphometrics(img_legacy.parent / f'image_{morph_suffix}')
+        split = load_axon_morphometrics(img_split.parent / f'image_{morph_suffix}')
+        pd.testing.assert_frame_equal(legacy, split)
+
+    @pytest.mark.unit
+    def test_main_cli_default_split_reports_unassigned_myelin_mask(self, tmp_path):
+        myelin = ads.imread(self.dataPath / 'image_seg-myelin.png') > 0
+        moved = np.zeros_like(myelin)
+        moved[100:140] = myelin[100:140]
+        img = self._folder_with_unassigned_myelin(self.dataPath, tmp_path / 'split', moved)
+
+        with pytest.raises(SystemExit) as e:
+            AxonDeepSeg.morphometrics.launch_morphometrics_computation.main(["-i", str(img)])
+        assert e.value.code == 0
+
+        df = load_axon_morphometrics(img.parent / f'image_{morph_suffix}')
+        pixel_size = 0.07
+        # every set-aside pixel is attributed to a fiber (on top of what the split itself leaves unassigned)
+        assert df['unassigned_myelin_area'].sum() >= moved.sum() * pixel_size ** 2 * (1 - 1e-6)
+        assert df['unassigned_myelin_flag'].any()

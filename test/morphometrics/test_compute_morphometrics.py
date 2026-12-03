@@ -266,6 +266,50 @@ class TestCore(object):
         assert 0 < stats_dataframe['gratio'][0] < 1
 
     @pytest.mark.unit
+    def test_get_axon_morphometrics_default_split_reference_values_on_demo_masks(self):
+        # Regression values for the default myelin split (thickness_curvature) on the demo segmentation.
+        # Legacy watershed on the same masks: mean g-ratio 0.61942, mean myelin thickness 0.69714 um.
+        df = get_axon_morphometrics(self.pred_axon, im_myelin=self.pred_myelin, pixel_size=self.pixelsizeValue)
+        assert len(df) == 298
+        assert df['gratio'].notna().sum() == 298
+        assert df['gratio'].mean() == pytest.approx(0.63197, abs=1e-4)
+        assert df['gratio'].median() == pytest.approx(0.63068, abs=1e-4)
+        assert df['myelin_thickness'].mean() == pytest.approx(0.67909, abs=1e-4)
+        assert df['unassigned_myelin_area'].sum() == pytest.approx(17.3852, rel=1e-3)
+        assert df['unassigned_myelin_flag'].sum() == 7
+
+    @pytest.mark.unit
+    def test_get_axon_morphometrics_split_conserves_myelin(self):
+        # the new split only moves myelin between fibers or to "unassigned": nothing is lost or counted twice
+        df_ws = get_axon_morphometrics(self.pred_axon, im_myelin=self.pred_myelin,
+                                       pixel_size=self.pixelsizeValue, myelin_split="watershed")
+        df_new = get_axon_morphometrics(self.pred_axon, im_myelin=self.pred_myelin, pixel_size=self.pixelsizeValue)
+        assert (df_new['myelin_area'].sum() + df_new['unassigned_myelin_area'].sum()) == \
+            pytest.approx(df_ws['myelin_area'].sum(), rel=1e-6)
+        # the legacy split leaves no myelin unassigned
+        assert df_ws['unassigned_myelin_area'].sum() == 0
+
+    @pytest.mark.unit
+    def test_get_axon_morphometrics_attributes_unassigned_myelin_mask_to_adjacent_fiber(self):
+        # two separate fibers; part of fiber A's sheath was set aside at segmentation (_seg-myelin-unassigned.png)
+        shape = (120, 200)
+        yy, xx = np.ogrid[:shape[0], :shape[1]]
+        disk = lambda c, r: (yy - c[0]) ** 2 + (xx - c[1]) ** 2 <= r ** 2
+        axon = disk((60, 50), 20) | disk((60, 150), 20)
+        myelin = (disk((60, 50), 30) | disk((60, 150), 30)) & ~axon
+        set_aside = myelin & (yy < 40) & (xx < 100)  # top of fiber A's sheath
+        myelin_kept = myelin & ~set_aside
+
+        df = get_axon_morphometrics(axon, im_myelin=myelin_kept, pixel_size=0.5, im_unassigned_myelin=set_aside)
+
+        a, b = df.sort_values('x0').index
+        assert df.loc[a, 'unassigned_myelin_area'] == pytest.approx(set_aside.sum() * 0.25)
+        assert df.loc[b, 'unassigned_myelin_area'] == 0
+        assert df.loc[a, 'unassigned_myelin_fraction'] == pytest.approx(
+            set_aside.sum() / (set_aside.sum() + df.loc[a, 'myelin_area'] / 0.25), rel=1e-6)
+        assert df.loc[a, 'unassigned_myelin_flag'] and not df.loc[b, 'unassigned_myelin_flag']
+
+    @pytest.mark.unit
     def test_get_axon_morphometrics_with_myelin_mask_simulated_axons(self):
         path_pred = (
             self.testPath /

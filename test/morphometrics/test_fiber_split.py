@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from skimage import measure
 
-from AxonDeepSeg.morphometrics.fiber_split import get_thickness_curvature_segmentation
+from AxonDeepSeg.morphometrics.fiber_split import get_thickness_curvature_segmentation, fiber_boundaries
 from AxonDeepSeg.morphometrics.compute_morphometrics import get_watershed_segmentation
 
 
@@ -69,6 +69,42 @@ class TestFiberSplit:
         axon, myelin = touching_thick_thin['axon'], touching_thick_thin['myelin']
         labels = get_thickness_curvature_segmentation(axon, myelin, fill_unassigned=True)
         assert labels[(axon + myelin) > 0].min() > 0
+
+    @pytest.mark.unit
+    def test_fiber_cut_by_image_border_keeps_its_myelin(self):
+        # Fiber A is centered outside the image: only a 6 px sliver of its axon is visible at the left edge.
+        # Its sheath touches fiber B. The image edge must not be treated as background when regularizing,
+        # otherwise A's crescent of myelin gets disconnected from the sliver and dropped as unassigned.
+        shape = (140, 160)
+        a_c, a_ra, a_t = (70, -18), 24, 12
+        b_c, b_ra, b_t = (70, 42), 16, 8
+        axon = _disk(shape, a_c, a_ra) | _disk(shape, b_c, b_ra)
+        fiber = _disk(shape, a_c, a_ra + a_t) | _disk(shape, b_c, b_ra + b_t)
+        for c in [(20, 110), (120, 110), (70, 130)]:  # a few free fibers for the thickness fit
+            axon |= _disk(shape, c, 10)
+            fiber |= _disk(shape, c, 15)
+        myelin = fiber & ~axon
+        axon_label = measure.label(axon, connectivity=2)
+        a_id = axon_label[70, 0]
+
+        labels = get_thickness_curvature_segmentation(axon, myelin)
+
+        a_only_myelin = myelin & _disk(shape, a_c, a_ra + a_t) & ~_disk(shape, b_c, b_ra + b_t)
+        assert (labels[a_only_myelin] == a_id).mean() > 0.95
+
+    @pytest.mark.unit
+    def test_fiber_boundaries_leave_no_touching_fibers(self, touching_thick_thin):
+        axon, myelin = touching_thick_thin['axon'], touching_thick_thin['myelin']
+        fiber = (axon + myelin) > 0
+        assert measure.label(fiber, connectivity=2).max() == 1  # the two fibers are fused
+
+        labels = get_thickness_curvature_segmentation(axon, myelin)
+        cut = fiber_boundaries(labels)
+
+        assert cut.any() and not cut[~fiber].any()
+        assert measure.label(fiber & ~cut, connectivity=2).max() == 2
+        # only pixels on the interface are cut: a thin line, not whole regions
+        assert cut.sum() < 0.05 * myelin.sum()
 
     @pytest.mark.unit
     def test_empty_axon_mask(self):

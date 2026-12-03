@@ -152,8 +152,11 @@ def curvature_regularize(labels, im_axon_label, axon_props, fiber, t, kappa=0.8,
             i = k + 1
             r = radii[k]
             sl = _crop(prop.bbox, int(np.ceil(3 * t[k] + 2 * r)) + 3, labels.shape)
-            pad = int(r) + 2  # so crop edges are not treated as region boundary
-            opened = _open_disk(np.pad(labels[sl] == i, pad), r)[pad:-pad, pad:-pad]
+            # Pad by edge replication: inside the image the crop margin keeps the fiber away from the crop
+            # edge (so this pads with False), but at the image border the fiber continues out of frame and
+            # must not be eroded from that side (zero padding would treat the image edge as background).
+            pad = int(r) + 2
+            opened = _open_disk(np.pad(labels[sl] == i, pad, mode="edge"), r)[pad:-pad, pad:-pad]
             own_axon = im_axon_label[sl] == i
             opened |= own_axon
             cc = measure.label(opened, connectivity=1)
@@ -182,6 +185,26 @@ def restore_single_owner(labels_before, labels_after, im_myelin):
         if len(owner) == 1 and set(neighbours.tolist()) <= {owner[0]}:
             labels[sl][piece] = owner[0]
     return labels
+
+
+def fiber_boundaries(labels):
+    """
+    Pixels of a fiber that 8-touch a different fiber: both sides of every interface between touching fibers
+    (a ~2 px wide line). Removing them from the fiber mask leaves no two fibers touching, even 8-connected
+    (diagonal contacts, e.g. across an unassigned pixel, are cut too).
+    :param labels: int label map (0 = no fiber), e.g. from get_thickness_curvature_segmentation
+    :return: bool mask of the boundary pixels
+    """
+    h, w = labels.shape
+    p = np.pad(labels, 1)
+    own = p[1:-1, 1:-1]
+    out = np.zeros(labels.shape, bool)
+    for dy in (0, 1, 2):
+        for dx in (0, 1, 2):
+            if (dy, dx) != (1, 1):
+                nb = p[dy:dy + h, dx:dx + w]
+                out |= (own > 0) & (nb > 0) & (nb != own)
+    return out
 
 
 def get_thickness_curvature_segmentation(im_axon, im_myelin, kappa=0.8, cap=2.0, iters=4,

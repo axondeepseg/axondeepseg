@@ -96,4 +96,11 @@ column_names_ordered = [
     Morphometrics_Column_Name('orientation'),
     Morphometrics_Column_Name('fiber_eccentricity'),
     Morphometrics_Column_Name('fiber_orientation'),
+    Morphometrics_Column_Name('unassigned_myelin_area', 'unassigned_myelin_area (um^2)'),
+    Morphometrics_Column_Name('unassigned_myelin_fraction'),
+    Morphometrics_Column_Name('unassigned_myelin_flag'),
 ]
+
+# Morphometrics: a fiber is flagged ('unassigned_myelin_flag') when the unassigned myelin attributed to it is more
+# than this fraction of (unassigned + own myelin), i.e. the myelin split had to set aside a lot of myelin around it.
+unassigned_myelin_flag_fraction = 0.1

@@ -36,7 +36,7 @@ from AxonDeepSeg.params import (
     instance_im_suffix, instance_suffix, 
     unmyelinated_suffix, unmyelinated_index_suffix,
     nerve_suffix, nerve_morph_suffix, nerve_index_suffix,
-    diameter_overlay_suffix
+    diameter_overlay_suffix, unassigned_myelin_suffix
 )
 
 
@@ -184,6 +184,20 @@ def main(argv=None):
         help='Allow morphometrics computation on images exceeding PIL\'s default decompression bomb limit '
              f'(~178 Mpx). \nUse this for large microscopy acquisitions.',
     )
+    ap.add_argument(
+        "--myelin-split",
+        dest="myelin_split",
+        required=False,
+        choices=['thickness_curvature', 'watershed'],
+        default='thickness_curvature',
+        help='How myelin is split between touching fibers. \n'
+             'thickness_curvature (default): thickness-aware, curvature-regularized split; myelin no fiber \n'
+             f'    can own is left unassigned and reported per fiber in the unassigned_myelin_* columns \n'
+             f'    (together with the "{unassigned_myelin_suffix}" mask, if present). \n'
+             'watershed: legacy centroid-seeded watershed (nearest-axon split). The \n'
+             f'    "{unassigned_myelin_suffix}" mask, if present, is added back to the myelin first, \n'
+             '    which reproduces the results from before the myelin split was introduced.',
+    )
 
     # Processing the arguments
     args = vars(ap.parse_args(argv))
@@ -195,6 +209,7 @@ def main(argv=None):
     nerve_mode = args["nerve"]
     diameter_overlay_flag = args["diameter_overlay"]
     allow_large_images = args["allow_large_images"]
+    myelin_split = args["myelin_split"]
     if nerve_mode:
         morphometrics_mode = 'nerve'
         target_suffix = nerve_suffix
@@ -277,6 +292,16 @@ def main(argv=None):
                     pred_axon = load_mask(current_path_target, 'axon', axon_suffix, allow_large_images=allow_large_images)
                     pred_myelin = load_mask(current_path_target, 'myelin', myelin_suffix, allow_large_images=allow_large_images)
 
+            # myelin set aside at segmentation because no fiber could own it (see apply_model.remove_unassigned_myelin)
+            pred_unassigned = None
+            if morphometrics_mode in ('myelinated', 'nerve'):
+                path_unassigned = Path(str(current_path_target.with_suffix("")) + str(unassigned_myelin_suffix))
+                if path_unassigned.exists():
+                    pred_unassigned = ads.imread(str(path_unassigned), allow_large_images=allow_large_images)
+                    if myelin_split == 'watershed':
+                        # legacy split: run it on the myelin as originally predicted
+                        pred_myelin = np.maximum(pred_myelin, pred_unassigned)
+                        pred_unassigned = None
 
             if args["sizepixel"] is not None:
                 psm = float(args["sizepixel"])
@@ -318,6 +343,8 @@ def main(argv=None):
                 return_border_info=True,
                 return_instance_seg=colorization_flag,
                 return_im_axonmyelin_label=colorization_flag,
+                myelin_split=myelin_split,
+                im_unassigned_myelin=pred_unassigned if morphometrics_mode == 'myelinated' else None,
             )
             # unpack the morphometrics output
             stats_dataframe, index_image_array = morph_output[0:2]
@@ -395,7 +422,9 @@ def main(argv=None):
                     axon_shape=axon_shape, 
                     return_index_image=True,
                     return_border_info=True,
-                    return_instance_seg=colorization_flag
+                    return_instance_seg=colorization_flag,
+                    myelin_split=myelin_split,
+                    im_unassigned_myelin=None if pred_unassigned is None else pred_unassigned * (pred_nerve > 0),
                 )
                 stats_dataframe, index_image_array = morph_output[0:2]
                 axon_morph_filename = current_path_target.stem + "_" + str(morph_suffix)
