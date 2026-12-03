@@ -19,7 +19,7 @@ from AxonDeepSeg.params import (
     axon_suffix, myelin_suffix, axonmyelin_suffix,
     unmyelinated_suffix, nerve_suffix,
     axonmyelin_index_suffix, unmyelinated_index_suffix, nerve_index_suffix,
-    instance_im_suffix, instance_suffix, diameter_overlay_suffix,
+    instance_im_suffix, instance_suffix, diameter_overlay_suffix, unassigned_myelin_suffix,
 )
 from AxonDeepSeg.morphometrics.compute_morphometrics import (
     get_axon_morphometrics, save_axon_morphometrics,
@@ -353,9 +353,15 @@ class MorphometricsThread(QThread):
         colorize = self.colorize and self.mode == "myelinated"
         diameter_overlay = self.diameter_overlay and self.mode == "myelinated"
 
+        pred_unassigned = None
         if self.mode == "myelinated":
             arg1 = self._load_mask(img_path, axon_suffix)
             arg2 = self._load_mask(img_path, myelin_suffix)
+            # myelin set aside at segmentation because no fiber could own it, reported per fiber
+            # in the unassigned_myelin_* columns (same as ads_morphometrics)
+            unassigned_path = img_path.parent / (img_path.stem + str(unassigned_myelin_suffix))
+            if unassigned_path.exists():
+                pred_unassigned = ads.imread(str(unassigned_path))
         elif self.mode == "unmyelinated":
             arg1 = self._load_mask(img_path, unmyelinated_suffix)
             arg2 = None
@@ -376,6 +382,7 @@ class MorphometricsThread(QThread):
             return_border_info=True,
             return_instance_seg=colorize,
             return_im_axonmyelin_label=colorize,
+            im_unassigned_myelin=pred_unassigned,
         )
         stats_dataframe, index_image_array = morph_output[0:2]
         if colorize:
