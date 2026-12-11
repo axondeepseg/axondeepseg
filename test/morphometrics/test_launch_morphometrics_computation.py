@@ -16,7 +16,11 @@ from AxonDeepSeg.params import (
     axonmyelin_suffix, axon_suffix, myelin_suffix, morph_suffix,
     index_suffix, axonmyelin_index_suffix, instance_suffix, instance_im_suffix,
     unmyelinated_suffix, unmyelinated_morph_suffix, diameter_overlay_suffix,
+    unassigned_myelin_suffix, axonmyelin_split_suffix,
+    unassigned_myelin_boundary_suffix, unassigned_myelin_nonboundary_suffix,
 )
+import numpy as np
+import pandas as pd
 
 
 class TestCore(object):
@@ -43,6 +47,11 @@ class TestCore(object):
 
         if self.morphometricsPath.exists():
             self.morphometricsPath.unlink()
+
+        # myelin split masks saved by default next to the demo image
+        for suffix in (axonmyelin_split_suffix, unassigned_myelin_suffix,
+                       unassigned_myelin_boundary_suffix, unassigned_myelin_nonboundary_suffix):
+            (self.dataPath / f'image{suffix}').unlink(missing_ok=True)
 
         logfile = self.testPath / 'axondeepseg.log'
         if logfile.exists():
@@ -463,3 +472,49 @@ class TestCore(object):
         tmp_axon.rename(axon_mask)
 
         assert (pytest_wrapped_e.type == SystemExit) and (pytest_wrapped_e.value.code == 3)
+
+    def _copy_demo(self, folder):
+        folder.mkdir()
+        for f in ['image.png', 'image_seg-axon.png', 'image_seg-myelin.png', 'image_seg-axonmyelin.png',
+                  'pixel_size_in_micrometer.txt']:
+            shutil.copy(self.dataPath / f, folder / f)
+        return folder / 'image.png'
+
+    @pytest.mark.unit
+    def test_main_cli_saves_myelin_split_masks_by_default(self, tmp_path):
+        img = self._copy_demo(tmp_path / 'demo')
+        inference = {f: ads.imread(img.parent / f) for f in
+                     ['image_seg-axon.png', 'image_seg-myelin.png', 'image_seg-axonmyelin.png']}
+
+        with pytest.raises(SystemExit) as e:
+            AxonDeepSeg.morphometrics.launch_morphometrics_computation.main(["-i", str(img)])
+        assert e.value.code == 0
+
+        # inference masks untouched
+        for f, before in inference.items():
+            assert np.array_equal(ads.imread(img.parent / f), before)
+        read = lambda suffix: ads.imread(img.parent / f'image{suffix}')
+        split = read(axonmyelin_split_suffix)
+        removed, boundary, nonboundary = (read(sfx) > 0 for sfx in
+            (unassigned_myelin_suffix, unassigned_myelin_boundary_suffix, unassigned_myelin_nonboundary_suffix))
+        raw = inference['image_seg-axonmyelin.png']
+        # split axonmyelin + removed myelin = inference axonmyelin
+        assert np.array_equal(split == 255, raw == 255)
+        assert np.array_equal((split == 127) | removed, raw == 127)
+        assert not ((split == 127) & removed).any()
+        assert np.array_equal(removed, boundary | nonboundary) and not (boundary & nonboundary).any()
+        assert boundary.any() and nonboundary.any()
+        # the per-fiber columns report the non-boundary pixels
+        df = load_axon_morphometrics(img.parent / f'image_{morph_suffix}')
+        assert df['unassigned_myelin_area'].sum() == pytest.approx(nonboundary.sum() * 0.07 ** 2, rel=1e-6)
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize('flags', [['--no-split-masks'], ['--myelin-split', 'watershed']])
+    def test_main_cli_does_not_save_split_masks_when_disabled(self, tmp_path, flags):
+        img = self._copy_demo(tmp_path / 'demo')
+        with pytest.raises(SystemExit) as e:
+            AxonDeepSeg.morphometrics.launch_morphometrics_computation.main(["-i", str(img)] + flags)
+        assert e.value.code == 0
+        for suffix in (axonmyelin_split_suffix, unassigned_myelin_suffix,
+                       unassigned_myelin_boundary_suffix, unassigned_myelin_nonboundary_suffix):
+            assert not (img.parent / f'image{suffix}').exists()
