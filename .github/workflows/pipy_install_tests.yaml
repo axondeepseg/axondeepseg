@@ -60,7 +60,7 @@ jobs:
       - name: Install Latest pypi version of AxonDeepSeg
         run: |
           pip install --upgrade pip
-          pip install axondeepseg==5.6.0rc2 --no-cache-dir
+          pip install axondeepseg==5.6.0 --no-cache-dir
 
 
       # Step 2b: Modify MKL_THREADING_LAYER (Ubuntu only)
@@ -85,10 +85,8 @@ jobs:
         env:
           PYTHONFAULTHANDLER: '1'
         run: |
-          # TEMP (5.6.0 RC): test against this branch's test files, not the latest tag (v5.5.0).
-          # Restore these two lines when switching to the final 5.6.0 release.
-          # git pull --all
-          # git checkout "$(git tag --sort=-v:refname | head -1)"
+          git pull --all
+          git checkout "$(git tag --sort=-v:refname | head -1)"
           rm -rf ./AxonDeepSeg/
           printf 'import multiprocessing.resource_tracker as _rt\nif hasattr(_rt.ResourceTracker, "__del__"):\n    del _rt.ResourceTracker.__del__\n' > conftest.py
 
