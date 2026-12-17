@@ -3,7 +3,9 @@
 import sys
 from pathlib import Path
 
+import requests
 import yaml
+from loguru import logger
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QFileDialog, QMessageBox
@@ -28,6 +30,31 @@ APP_ICON_FILE = Path(__file__).parent / "app_icon.png"
 # fetched from the doc-figures repo by install_ads / install_ads.bat.
 HEADER_LOGO_FILE_DARK_THEME = Path(__file__).parent.parent / "logo_ads-alpha_white_hires.png"
 HEADER_LOGO_FILE_LIGHT_THEME = Path(__file__).parent.parent / "logo_ads-alpha.png"
+# Like the models, the logos aren't shipped in the pip package: if the installer
+# didn't fetch them, they're downloaded into the package folder on first launch.
+HEADER_LOGO_URLS = {
+    HEADER_LOGO_FILE_DARK_THEME: "https://raw.githubusercontent.com/axondeepseg/doc-figures/refs/heads/main/logo/logo_ads-dark-alpha.png",
+    HEADER_LOGO_FILE_LIGHT_THEME: "https://raw.githubusercontent.com/axondeepseg/doc-figures/refs/heads/main/logo/logo_ads-alpha.png",
+}
+
+
+def download_header_logos():
+    """Download any missing header logo into the package folder.
+
+    Failures are logged rather than raised: without a logo the header is just left blank.
+    """
+    for logo_file, url in HEADER_LOGO_URLS.items():
+        if logo_file.exists():
+            continue
+        try:
+            response = requests.get(url, timeout=15)
+            response.raise_for_status()
+            # Write then rename, so an interrupted write never leaves a corrupt logo behind.
+            partial_file = logo_file.with_name(logo_file.name + ".part")
+            partial_file.write_bytes(response.content)
+            partial_file.replace(logo_file)
+        except Exception as e:
+            logger.warning(f"Could not download {logo_file.name} ({e}); the GUI header will be blank.")
 
 # Model catalogue
 
@@ -162,6 +189,7 @@ class ADSWindow(QMainWindow):
 
         self.progress.setTextVisible(False)
 
+        download_header_logos()
         self._apply_theme()
 
     # Segment tab

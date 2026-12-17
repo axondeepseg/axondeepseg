@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from AxonDeepSeg.morphometrics import filter_morphometrics
 from AxonDeepSeg.morphometrics.filter_morphometrics import (
 	apply_myelinated_rules,
 	apply_unmyelinated_rules,
@@ -15,10 +16,9 @@ from AxonDeepSeg.morphometrics.filter_morphometrics import (
 
 class TestCore(object):
 	def setup_method(self):
-		self.repository_path = Path(__file__).resolve().parents[2]
-		self.default_config_path = (
-			self.repository_path / 'AxonDeepSeg' / 'morphometrics' / 'filter.yaml'
-		)
+		# Resolve via the imported module (not the repo checkout) so the test also
+		# works against a pip-installed package, where ./AxonDeepSeg/ is absent.
+		self.default_config_path = Path(filter_morphometrics.__file__).parent / 'filter.yaml'
 
 	# --------------read_config tests-------------- #
 	@pytest.mark.unit
