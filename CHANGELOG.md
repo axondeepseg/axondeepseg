@@ -1,5 +1,40 @@
 Changelog
 ===============================================================================
+## v5.6.0 (2026-12-17)
+
+**FEATURE**
+- Standalone GUI, launched with `ads_gui` [View pull request](https://github.com/axondeepseg/axondeepseg/pull/985)
+- Morphometrics filtering + axon counting [View pull request](https://github.com/axondeepseg/axondeepseg/pull/1005)
+- Segmentation progress bar + cancel button in the napari plugin [View pull request](https://github.com/axondeepseg/axondeepseg/pull/983)
+- Add `--allow-large-images` flag to handle images exceeding the PIL pixel limit [View pull request](https://github.com/axondeepseg/axondeepseg/pull/976)
+
+**MODELS**
+- Add multires TEM model [View pull request](https://github.com/axondeepseg/axondeepseg/pull/1001)
+- Add light Stanford model [View pull request](https://github.com/axondeepseg/axondeepseg/pull/980)
+- Add pixel size field to model cards [View pull request](https://github.com/axondeepseg/axondeepseg/pull/972)
+
+**PERFORMANCE**
+- Up to 4x speedups on Mac ARM via CoreML + general speedups [View pull request](https://github.com/axondeepseg/axondeepseg/pull/1000)
+- Update torch (and nnunetv2) + add Apple MPS support [View pull request](https://github.com/axondeepseg/axondeepseg/pull/996)
+
+**CLI**
+- Rename scripts to `ads_*` (e.g. `ads_segment`, `ads_morphometrics`, `ads_download_model`); the old `axondeepseg*` and `download_*` commands still work but are deprecated and will be removed in v6 [View pull request](https://github.com/axondeepseg/axondeepseg/pull/1009)
+
+**BUG**
+- Fix `--allow-large-images` flag not applied in `get_imshape` [View pull request](https://github.com/axondeepseg/axondeepseg/pull/988)
+- Fix `--allow-large-images` not wired into `axondeepseg_morphometrics` [View pull request](https://github.com/axondeepseg/axondeepseg/pull/1007)
+- Fix ellipse axon shape citations [View pull request](https://github.com/axondeepseg/axondeepseg/pull/963)
+
+**INSTALLATION**
+- Update conda environment creation to include pip [View pull request](https://github.com/axondeepseg/axondeepseg/pull/978)
+
+**TESTING**
+- Fix pypi CI on Windows + macOS 3.12 runner [View pull request](https://github.com/axondeepseg/axondeepseg/pull/1004)
+- Trust coveralls Homebrew tap for macOS runners [View pull request](https://github.com/axondeepseg/axondeepseg/pull/991)
+
+**DOCUMENTATION**
+- Update docs logo [View pull request](https://github.com/axondeepseg/axondeepseg/pull/1014)
+
 ## v5.5.0 (2026-03-31)
 
 **FEATURE**

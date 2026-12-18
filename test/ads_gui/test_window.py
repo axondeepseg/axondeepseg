@@ -306,7 +306,7 @@ class TestTheme:
 
     @pytest.mark.integration
     def test_each_theme_loads_a_real_header_logo(self, window):
-        """Guards against the logo assets being renamed or dropped from the package —
+        """Guards against the logo assets being renamed or failing to download —
         a missing file would silently leave the header blank at runtime."""
         for _ in range(2):
             pixmap = window.titleLabel.pixmap()
@@ -316,9 +316,55 @@ class TestTheme:
 
 class TestPackagedAssets:
     @pytest.mark.unit
-    @pytest.mark.parametrize(
-        "asset",
-        [APP_ICON_FILE, HEADER_LOGO_FILE_DARK_THEME, HEADER_LOGO_FILE_LIGHT_THEME],
-    )
-    def test_asset_ships_with_the_package(self, asset):
-        assert asset.exists(), f"{asset.name} is missing from the installed package"
+    def test_app_icon_ships_with_the_package(self):
+        assert APP_ICON_FILE.exists(), f"{APP_ICON_FILE.name} is missing from the installed package"
+
+
+class TestHeaderLogoDownload:
+    """The header logos aren't shipped in the pip package (like the models, they're
+    downloaded into the package folder), so the GUI fetches any missing one at startup."""
+
+    @pytest.fixture
+    def logo_urls(self, tmp_path, monkeypatch):
+        urls = {
+            tmp_path / "dark.png": "https://example.invalid/dark.png",
+            tmp_path / "light.png": "https://example.invalid/light.png",
+        }
+        monkeypatch.setattr(ads_gui_module, "HEADER_LOGO_URLS", urls)
+        return urls
+
+    @pytest.mark.unit
+    def test_missing_logos_are_downloaded(self, logo_urls):
+        with patch.object(ads_gui_module.requests, "get") as get:
+            get.return_value.content = b"png-bytes"
+            ads_gui_module.download_header_logos()
+
+        assert get.call_count == len(logo_urls)
+        for logo_file in logo_urls:
+            assert logo_file.read_bytes() == b"png-bytes"
+
+    @pytest.mark.unit
+    def test_logos_already_present_are_not_downloaded_again(self, logo_urls):
+        for logo_file in logo_urls:
+            logo_file.write_bytes(b"existing")
+
+        with patch.object(ads_gui_module.requests, "get") as get:
+            ads_gui_module.download_header_logos()
+
+        get.assert_not_called()
+
+    @pytest.mark.unit
+    def test_failed_download_is_not_fatal_and_leaves_no_file(self, logo_urls):
+        with patch.object(ads_gui_module.requests, "get", side_effect=OSError("offline")):
+            ads_gui_module.download_header_logos()
+
+        for logo_file in logo_urls:
+            assert not logo_file.exists()
+
+    @pytest.mark.integration
+    def test_logo_urls_are_reachable(self):
+        """Guards against the logos being renamed or moved in the doc-figures repo."""
+        for logo_file in (HEADER_LOGO_FILE_DARK_THEME, HEADER_LOGO_FILE_LIGHT_THEME):
+            url = ads_gui_module.HEADER_LOGO_URLS[logo_file]
+            response = ads_gui_module.requests.get(url, timeout=15)
+            assert response.status_code == 200, f"{url} returned {response.status_code}"

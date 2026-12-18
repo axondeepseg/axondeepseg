@@ -60,7 +60,7 @@ jobs:
       - name: Install Latest pypi version of AxonDeepSeg
         run: |
           pip install --upgrade pip
-          pip install axondeepseg==5.5.0 --no-cache-dir
+          pip install axondeepseg==5.6.0 --no-cache-dir
 
 
       # Step 2b: Modify MKL_THREADING_LAYER (Ubuntu only)
